@@ -1,6 +1,7 @@
 package generator_test
 
 import (
+	"bytes"
 	"encoding/csv"
 	"os"
 	"os/exec"
@@ -22,6 +23,7 @@ func TestGeneratorWritesValidRoamingCalls(t *testing.T) {
 		"-count", "20",
 		"-out", outputPath,
 		"-subscribers", "data/subscribers.csv",
+		"-seed", "42",
 	)
 	cmd.Dir = backendDir
 	if output, err := cmd.CombinedOutput(); err != nil {
@@ -90,5 +92,38 @@ func TestGeneratorWritesValidRoamingCalls(t *testing.T) {
 	}
 	if roamingCalls == 0 {
 		t.Fatal("generator produced no roaming voice calls")
+	}
+}
+
+func TestGeneratorSeedReproducibility(t *testing.T) {
+	_, sourceFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("could not locate test source file")
+	}
+	backendDir := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), "../.."))
+	run := func(seed string) []byte {
+		t.Helper()
+		outputPath := filepath.Join(t.TempDir(), "cdr.csv")
+		cmd := exec.Command("go", "run", "./cmd/generator",
+			"-count", "20", "-out", outputPath,
+			"-subscribers", "data/subscribers.csv", "-seed", seed)
+		cmd.Dir = backendDir
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generator failed: %v\n%s", err, output)
+		}
+		data, err := os.ReadFile(outputPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+
+	first := run("42")
+	second := run("42")
+	if !bytes.Equal(first, second) {
+		t.Fatal("same seed produced different CSV output")
+	}
+	if bytes.Equal(first, run("43")) {
+		t.Fatal("different seeds produced identical CSV output")
 	}
 }

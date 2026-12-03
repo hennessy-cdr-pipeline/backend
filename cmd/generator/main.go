@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
 	"os"
 	"strconv"
 	"time"
@@ -17,6 +18,7 @@ func main() {
 	output := flag.String("out", "cdr_report.csv", "путь к выходному CDR CSV-файлу")
 	count := flag.Int("count", 10, "количество создаваемых CDR-записей")
 	subscribersPath := flag.String("subscribers", "data/subscribers.csv", "путь к справочнику абонентов")
+	seed := flag.Int64("seed", 42, "seed генератора случайных чисел")
 	flag.Parse()
 	if *count < 0 {
 		log.Fatal("количество записей не может быть отрицательным")
@@ -28,13 +30,14 @@ func main() {
 	if len(subscribers) == 0 {
 		log.Fatal("справочник абонентов пуст")
 	}
+	rng := rand.New(rand.NewSource(*seed))
 
 	f, err := generator.CreateReport(*output)
 	if err != nil {
 		log.Fatal(err)
 	}
 	for sequence := 1; sequence <= *count; sequence++ {
-		if err := generator.AppendRecord(f, newRecord(sequence, subscribers)); err != nil {
+		if err := generator.AppendRecord(f, newRecord(sequence, subscribers, rng)); err != nil {
 			_ = f.Close()
 			log.Fatal(err)
 		}
@@ -96,11 +99,11 @@ func loadSubscribers(path string) ([]subscriber, error) {
 	return result, nil
 }
 
-func newRecord(sequence int, subscribers []subscriber) generator.CDRRecord {
-	served := fieldSubscriber(sequence, subscribers)
+func newRecord(sequence int, subscribers []subscriber, rng *rand.Rand) generator.CDRRecord {
+	served := fieldSubscriber(subscribers, rng)
 	typ := fieldRecordType(sequence)
-	start := fieldStartTime(sequence)
-	entity := fieldRecordingEntity(sequence)
+	start := fieldStartTime(rng)
+	entity := fieldRecordingEntity(rng)
 	partial := fieldPartialType()
 	roamingEvent := fieldIsRoamingEvent(typ, served)
 	mcc, mnc := fieldMCC(served, roamingEvent), fieldMNC(served, roamingEvent)
@@ -114,12 +117,12 @@ func newRecord(sequence int, subscribers []subscriber) generator.CDRRecord {
 		CallingNumber:   fieldCallingNumber(typ, served, sequence),
 		CalledNumber:    fieldCalledNumber(typ, served, sequence),
 		StartTime:       start,
-		DurationSec:     fieldDurationSec(typ),
+		DurationSec:     fieldDurationSec(typ, rng),
 		CauseForTerm:    fieldCauseForTerm(),
 		MCC:             mcc,
 		MNC:             mnc,
-		LAC:             fieldLAC(sequence),
-		CellID:          fieldCellID(sequence),
+		LAC:             fieldLAC(rng),
+		CellID:          fieldCellID(rng),
 		RecordingEntity: entity,
 		ChargingID:      fieldChargingID(sequence),
 		SequenceNumber:  fieldSequenceNumber(partial),
@@ -136,8 +139,8 @@ func fieldRecordType(sequence int) string {
 	types := [...]string{"MOC", "MTC", "SMS_MO", "SMS_MT"}
 	return types[(sequence-1)%len(types)]
 }
-func fieldSubscriber(sequence int, subscribers []subscriber) subscriber {
-	return subscribers[(sequence-1)%len(subscribers)]
+func fieldSubscriber(subscribers []subscriber, rng *rand.Rand) subscriber {
+	return subscribers[rng.Intn(len(subscribers))]
 }
 func fieldServedIMSI(s subscriber) string   { return s.imsi }
 func fieldServedMSISDN(s subscriber) string { return s.msisdn }
@@ -154,15 +157,16 @@ func fieldCalledNumber(recordType string, s subscriber, sequence int) string {
 	return fieldOtherNumber(sequence)
 }
 func fieldOtherNumber(sequence int) string { return fmt.Sprintf("7900%07d", sequence) }
-func fieldStartTime(sequence int) time.Time {
+func fieldStartTime(rng *rand.Rand) time.Time {
 	moscow := time.FixedZone("MSK", 3*60*60)
-	return time.Date(2026, 1, 1, 0, 0, 0, 0, moscow).Add(time.Duration(sequence-1) * time.Minute)
+	yearStart := time.Date(2026, 1, 1, 0, 0, 0, 0, moscow)
+	return yearStart.Add(time.Duration(rng.Intn(365*24*60)) * time.Minute)
 }
-func fieldDurationSec(recordType string) int {
+func fieldDurationSec(recordType string, rng *rand.Rand) int {
 	if recordType == "SMS_MO" || recordType == "SMS_MT" {
 		return 0
 	}
-	return 60
+	return 1 + rng.Intn(2*60*60)
 }
 func fieldCauseForTerm() string { return "NORMAL_RELEASE" }
 func fieldIsRoamingEvent(recordType string, s subscriber) bool {
@@ -180,13 +184,13 @@ func fieldMNC(s subscriber, roaming bool) string {
 	}
 	return s.mnc
 }
-func fieldPartnerMCC() string         { return "262" }
-func fieldPartnerMNC() string         { return "01" }
-func fieldLAC(sequence int) string    { return strconv.Itoa(1000 + sequence%50000) }
-func fieldCellID(sequence int) string { return fmt.Sprintf("0x%04X", 0x1000+sequence%0xEFFF) }
-func fieldRecordingEntity(sequence int) string {
+func fieldPartnerMCC() string           { return "262" }
+func fieldPartnerMNC() string           { return "01" }
+func fieldLAC(rng *rand.Rand) string    { return strconv.Itoa(1 + rng.Intn(65535)) }
+func fieldCellID(rng *rand.Rand) string { return fmt.Sprintf("0x%04X", rng.Intn(65536)) }
+func fieldRecordingEntity(rng *rand.Rand) string {
 	entities := [...]string{"MSC-MSK-01", "MSC-MSK-02"}
-	return entities[(sequence-1)%len(entities)]
+	return entities[rng.Intn(len(entities))]
 }
 func fieldChargingID(sequence int) string { return fmt.Sprintf("charge-%08d", sequence) }
 func fieldPartialType() string            { return "NONE" }
