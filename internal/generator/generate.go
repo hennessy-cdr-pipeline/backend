@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -42,21 +43,26 @@ func GenerateCSV(cfg Config) error {
 
 func writeStreams(f *os.File, cfg Config, subscribers []subscriber) error {
 	seeds := rand.New(rand.NewSource(cfg.Seed))
+	voiceWeights, smsWeights := cumulativeSubscriberWeights(subscribers)
 	streams := [...]struct {
-		count int
-		types [2]string
+		count             int
+		types             [2]string
+		cumulativeWeights []int
 	}{
-		{cfg.VoiceCount, [2]string{"MOC", "MTC"}},
-		{cfg.SMSCount, [2]string{"SMS_MO", "SMS_MT"}},
+		{cfg.VoiceCount, [2]string{"MOC", "MTC"}, voiceWeights},
+		{cfg.SMSCount, [2]string{"SMS_MO", "SMS_MT"}, smsWeights},
 	}
 
 	sequence := 0
 	for _, stream := range streams {
 		rng := rand.New(rand.NewSource(seeds.Int63()))
+		totalWeight := stream.cumulativeWeights[len(subscribers)-1]
 		for i := 0; i < stream.count; i++ {
 			sequence++
 			typ := stream.types[rng.Intn(len(stream.types))]
-			if err := AppendRecord(f, newRecord(sequence, typ, subscribers, rng)); err != nil {
+			// Each subscriber owns an interval whose size is their weight in this stream.
+			index, _ := slices.BinarySearch(stream.cumulativeWeights, 1+rng.Intn(totalWeight))
+			if err := AppendRecord(f, newRecord(sequence, typ, subscribers[index], rng)); err != nil {
 				return err
 			}
 		}
@@ -115,9 +121,7 @@ func loadSubscribers(path string) ([]subscriber, error) {
 	return result, nil
 }
 
-func newRecord(sequence int, typ string, subscribers []subscriber, rng *rand.Rand) CDRRecord {
-	served := fieldSubscriber(subscribers, rng)
-
+func newRecord(sequence int, typ string, served subscriber, rng *rand.Rand) CDRRecord {
 	start := fieldStartTime(rng)
 	entity := fieldRecordingEntity(rng)
 	partial := fieldPartialType()
@@ -150,10 +154,7 @@ func newRecord(sequence int, typ string, subscribers []subscriber, rng *rand.Ran
 	}
 }
 
-func fieldRecordID(sequence int) string { return fmt.Sprintf("cdr-%08d", sequence) }
-func fieldSubscriber(subscribers []subscriber, rng *rand.Rand) subscriber {
-	return subscribers[rng.Intn(len(subscribers))]
-}
+func fieldRecordID(sequence int) string     { return fmt.Sprintf("cdr-%08d", sequence) }
 func fieldServedIMSI(s subscriber) string   { return s.imsi }
 func fieldServedMSISDN(s subscriber) string { return s.msisdn }
 func fieldCallingNumber(recordType string, s subscriber, sequence int) string {
