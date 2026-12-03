@@ -130,7 +130,7 @@ func loadSubscribers(path string) ([]subscriber, error) {
 	return result, nil
 }
 
-func newRecord(sequence int, typ string, served subscriber, start time.Time, roaming bool, rng *rand.Rand) CDRRecord {
+func newRecord(sequence int, typ string, served subscriber, simulatedStart time.Time, roaming bool, rng *rand.Rand) CDRRecord {
 	entity := fieldRecordingEntity(rng)
 	partial := fieldPartialType()
 	mcc, mnc := served.mcc, served.mnc
@@ -150,19 +150,19 @@ func newRecord(sequence int, typ string, served subscriber, start time.Time, roa
 		ServedMSISDN:    fieldServedMSISDN(served),
 		CallingNumber:   fieldCallingNumber(typ, served, sequence),
 		CalledNumber:    fieldCalledNumber(typ, served, sequence),
-		StartTime:       start,
+		StartTime:       simulatedStart.Add(entity.clockSkew),
 		DurationSec:     fieldDurationSec(typ, rng),
 		CauseForTerm:    fieldCauseForTerm(),
 		MCC:             mcc,
 		MNC:             mnc,
 		LAC:             fieldLAC(rng),
 		CellID:          fieldCellID(rng),
-		RecordingEntity: entity,
+		RecordingEntity: entity.name,
 		ChargingID:      fieldChargingID(sequence),
 		SequenceNumber:  fieldSequenceNumber(partial),
 		PartialType:     partial,
-		IngestTime:      fieldIngestTime(start),
-		SourceFile:      fieldSourceFile(entity, start),
+		IngestTime:      fieldIngestTime(simulatedStart),
+		SourceFile:      fieldSourceFile(entity.name, simulatedStart),
 		RoamingFlag:     roaming,
 		PartnerPLMN:     partnerPLMN,
 	}
@@ -204,9 +204,19 @@ func fieldDurationSec(recordType string, rng *rand.Rand) int {
 func fieldCauseForTerm() string         { return "NORMAL_RELEASE" }
 func fieldLAC(rng *rand.Rand) string    { return strconv.Itoa(1 + rng.Intn(65535)) }
 func fieldCellID(rng *rand.Rand) string { return fmt.Sprintf("0x%04X", rng.Intn(65536)) }
-func fieldRecordingEntity(rng *rand.Rand) string {
-	entities := [...]string{"MSC-MSK-01", "MSC-MSK-02"}
-	return entities[rng.Intn(len(entities))]
+
+type recordingEntity struct {
+	name      string
+	clockSkew time.Duration
+}
+
+var recordingEntities = [...]recordingEntity{
+	{name: "MSC-MSK-01", clockSkew: 30 * time.Second},
+	{name: "MSC-MSK-02", clockSkew: -45 * time.Second},
+}
+
+func fieldRecordingEntity(rng *rand.Rand) recordingEntity {
+	return recordingEntities[rng.Intn(len(recordingEntities))]
 }
 func fieldChargingID(sequence int) string { return fmt.Sprintf("charge-%08d", sequence) }
 func fieldPartialType() string            { return "NONE" }

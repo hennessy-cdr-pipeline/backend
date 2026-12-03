@@ -34,10 +34,10 @@ func TestGeneratorUsesSeasonalityInConfiguredPeriod(t *testing.T) {
 	if len(rows) != 10001 {
 		t.Fatalf("got %d CSV rows, want 10001", len(rows))
 	}
-	startColumn := slices.Index(rows[0], "start_time")
+	ingestColumn := slices.Index(rows[0], "ingest_time")
 	typeColumn := slices.Index(rows[0], "record_type")
-	if startColumn < 0 || typeColumn < 0 {
-		t.Fatal("CSV header is missing start_time or record_type")
+	if ingestColumn < 0 || typeColumn < 0 {
+		t.Fatal("CSV header is missing ingest_time or record_type")
 	}
 
 	type hourlyCounts struct {
@@ -49,12 +49,9 @@ func TestGeneratorUsesSeasonalityInConfiguredPeriod(t *testing.T) {
 	end := time.Date(2028, time.March, 15, 0, 0, 0, 0, moscow)
 	var seenDays [30]bool
 	for _, row := range rows[1:] {
-		at, err := time.Parse(time.RFC3339, row[startColumn])
-		if err != nil {
-			t.Fatal(err)
-		}
+		at := simulatedStartFromIngest(t, row[ingestColumn])
 		if _, offset := at.Zone(); offset != 3*60*60 || at.Before(start) || !at.Before(end) {
-			t.Fatalf("start_time %s is outside [%s, %s) or has an unexpected offset", at, start, end)
+			t.Fatalf("simulated start %s is outside [%s, %s) or has an unexpected offset", at, start, end)
 		}
 		seenDays[at.Sub(start)/(24*time.Hour)] = true
 
@@ -116,6 +113,7 @@ func TestGeneratorRejectsInvalidPeriod(t *testing.T) {
 		wantError  string
 	}{
 		{"invalid date", "2026-02-29", 30, "некорректная дата начала"},
+		{"date before RFC3339 range after skew", "0000-01-01", 30, "выходит за пределы формата RFC3339"},
 		{"zero days", "2026-01-01", 0, "от 30 до 365 дней"},
 		{"too short", "2026-01-01", 29, "от 30 до 365 дней"},
 		{"too long", "2026-01-01", 366, "от 30 до 365 дней"},
