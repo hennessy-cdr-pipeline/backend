@@ -11,7 +11,7 @@ import (
 const defaultCount = 10
 
 func main() {
-	count := flag.Int("count", defaultCount, "общее количество CDR-записей при стандартном распределении")
+	count := flag.Int("count", defaultCount, "общее количество событий при стандартном распределении")
 	period := generator.Period{}
 	cfg := generator.Config{Period: &period}
 	flag.StringVar(&cfg.OutputPath, "out", "cdr_report.csv", "путь к выходному CDR CSV-файлу")
@@ -19,6 +19,7 @@ func main() {
 	flag.Int64Var(&cfg.Seed, "seed", 42, "seed генератора случайных чисел")
 	flag.IntVar(&cfg.VoiceCount, "voice-count", defaultCount/2, "количество звонков")
 	flag.IntVar(&cfg.SMSCount, "sms-count", defaultCount/2, "количество SMS")
+	flag.BoolVar(&cfg.Clean, "clean", false, "отключить неуспешные попытки, частичные записи, дубли и опоздания")
 	flag.StringVar(&period.StartDate, "start-date", generator.DefaultStartDate, "первый день периода в формате YYYY-MM-DD (MSK)")
 	flag.IntVar(&period.Days, "days", generator.DefaultDays, "длительность периода в днях (30–365)")
 	flag.Parse()
@@ -43,5 +44,5 @@ func main() {
 	if err := generator.GenerateCSV(cfg); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("Создан CSV-файл с %d CDR-записями: %s\n", cfg.VoiceCount+cfg.SMSCount, cfg.OutputPath)
+	fmt.Printf("Смоделировано событий: %d. CSV-файл: %s\n", cfg.VoiceCount+cfg.SMSCount, cfg.OutputPath)
 }

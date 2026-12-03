@@ -18,6 +18,7 @@ func TestGeneratorCallDurationDistribution(t *testing.T) {
 		OutputPath:      filepath.Join(t.TempDir(), "cdr.csv"),
 		SubscribersPath: filepath.Join("..", "..", "data", "subscribers.csv"),
 		Seed:            42,
+		Clean:           true,
 		VoiceCount:      voiceCount,
 		SMSCount:        smsCount,
 	}

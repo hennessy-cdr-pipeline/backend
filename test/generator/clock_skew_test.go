@@ -15,6 +15,7 @@ func TestGeneratorUsesRecordingEntityClockSkew(t *testing.T) {
 		OutputPath:      filepath.Join(t.TempDir(), "cdr.csv"),
 		SubscribersPath: filepath.Join("..", "..", "data", "subscribers.csv"),
 		Seed:            42,
+		Clean:           true,
 		VoiceCount:      1000,
 		SMSCount:        1000,
 		Period:          &generator.Period{StartDate: "2028-02-14", Days: 30},

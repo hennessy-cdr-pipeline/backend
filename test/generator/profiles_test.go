@@ -37,6 +37,7 @@ func TestGeneratorUsesSubscriberProfileWeights(t *testing.T) {
 		SubscribersPath: filepath.Join(dir, "subscribers.csv"),
 		OutputPath:      filepath.Join(dir, "cdr.csv"),
 		Seed:            42,
+		Clean:           true,
 		VoiceCount:      voiceCount,
 		SMSCount:        smsCount,
 	}

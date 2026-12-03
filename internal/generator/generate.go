@@ -20,12 +20,16 @@ type Config struct {
 	VoiceCount      int
 	SMSCount        int
 	Period          *Period
+	Clean           bool
 }
 
 // GenerateCSV creates the configured voice and SMS streams in a single CDR file.
 func GenerateCSV(cfg Config) error {
 	if cfg.VoiceCount < 0 || cfg.SMSCount < 0 {
 		return errors.New("количество записей не может быть отрицательным")
+	}
+	if cfg.VoiceCount > math.MaxInt-cfg.SMSCount {
+		return errors.New("общее количество событий слишком велико")
 	}
 	schedule, err := newEventSchedule(cfg.Period)
 	if err != nil {
@@ -60,6 +64,10 @@ func writeStreams(f *os.File, cfg Config, subscribers []subscriber, schedule eve
 		{cfg.SMSCount, seeds.Int63(), [2]string{"SMS_MO", "SMS_MT"}, smsWeights},
 	}
 	trips := planRoamingTrips(subscribers, schedule.start, schedule.days, rand.New(rand.NewSource(seeds.Int63())))
+	output := streamOutput{file: f}
+	if !cfg.Clean {
+		output.defects = newDefectPlan(cfg.VoiceCount, cfg.SMSCount, rand.New(rand.NewSource(seeds.Int63())))
+	}
 
 	sequence := 0
 	for _, stream := range streams {
@@ -71,7 +79,8 @@ func writeStreams(f *os.File, cfg Config, subscribers []subscriber, schedule eve
 			// Each subscriber owns an interval whose size is their weight in this stream.
 			index, _ := slices.BinarySearch(stream.cumulativeWeights, 1+rng.Intn(totalWeight))
 			start := schedule.sample(rng)
-			if err := AppendRecord(f, newRecord(sequence, typ, subscribers[index], start, trips[index].contains(start), rng)); err != nil {
+			record := newRecord(sequence, typ, subscribers[index], start, trips[index].contains(start), rng)
+			if err := output.writeEvent(record, start, stream.count-i); err != nil {
 				return err
 			}
 		}
@@ -132,7 +141,6 @@ func loadSubscribers(path string) ([]subscriber, error) {
 
 func newRecord(sequence int, typ string, served subscriber, simulatedStart time.Time, roaming bool, rng *rand.Rand) CDRRecord {
 	entity := fieldRecordingEntity(rng)
-	partial := fieldPartialType()
 	mcc, mnc := served.mcc, served.mnc
 	partnerPLMN := ""
 	if roaming {
@@ -144,7 +152,6 @@ func newRecord(sequence int, typ string, served subscriber, simulatedStart time.
 	}
 
 	return CDRRecord{
-		RecordID:        fieldRecordID(sequence),
 		RecordType:      typ,
 		ServedIMSI:      fieldServedIMSI(served),
 		ServedMSISDN:    fieldServedMSISDN(served),
@@ -152,15 +159,15 @@ func newRecord(sequence int, typ string, served subscriber, simulatedStart time.
 		CalledNumber:    fieldCalledNumber(typ, served, sequence),
 		StartTime:       simulatedStart.Add(entity.clockSkew),
 		DurationSec:     fieldDurationSec(typ, rng),
-		CauseForTerm:    fieldCauseForTerm(),
+		CauseForTerm:    "NORMAL_RELEASE",
 		MCC:             mcc,
 		MNC:             mnc,
 		LAC:             fieldLAC(rng),
 		CellID:          fieldCellID(rng),
 		RecordingEntity: entity.name,
 		ChargingID:      fieldChargingID(sequence),
-		SequenceNumber:  fieldSequenceNumber(partial),
-		PartialType:     partial,
+		SequenceNumber:  1,
+		PartialType:     "NONE",
 		IngestTime:      fieldIngestTime(simulatedStart),
 		SourceFile:      fieldSourceFile(entity.name, simulatedStart),
 		RoamingFlag:     roaming,
@@ -201,7 +208,6 @@ func fieldDurationSec(recordType string, rng *rand.Rand) int {
 		}
 	}
 }
-func fieldCauseForTerm() string         { return "NORMAL_RELEASE" }
 func fieldLAC(rng *rand.Rand) string    { return strconv.Itoa(1 + rng.Intn(65535)) }
 func fieldCellID(rng *rand.Rand) string { return fmt.Sprintf("0x%04X", rng.Intn(65536)) }
 
@@ -218,14 +224,7 @@ var recordingEntities = [...]recordingEntity{
 func fieldRecordingEntity(rng *rand.Rand) recordingEntity {
 	return recordingEntities[rng.Intn(len(recordingEntities))]
 }
-func fieldChargingID(sequence int) string { return fmt.Sprintf("charge-%08d", sequence) }
-func fieldPartialType() string            { return "NONE" }
-func fieldSequenceNumber(partialType string) int {
-	if partialType == "NONE" {
-		return 1
-	}
-	return 1
-}
+func fieldChargingID(sequence int) string       { return fmt.Sprintf("charge-%08d", sequence) }
 func fieldIngestTime(start time.Time) time.Time { return start.Add(5 * time.Minute) }
 func fieldSourceFile(entity string, start time.Time) string {
 	return fmt.Sprintf("%s_%s.csv", entity, start.Format("20060102_15"))

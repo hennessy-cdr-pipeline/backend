@@ -50,6 +50,7 @@ func TestGeneratorPlansRoamingTrips(t *testing.T) {
 				OutputPath:      filepath.Join(dir, "cdr.csv"),
 				SubscribersPath: filepath.Join(dir, "subscribers.csv"),
 				Seed:            42,
+				Clean:           true,
 				VoiceCount:      3000,
 				SMSCount:        3000,
 				Period:          &generator.Period{StartDate: start.Format(time.DateOnly), Days: days},
