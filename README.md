@@ -14,4 +14,28 @@ go run ./cmd/generator
 go run ./cmd/generator -count 100 -out result.csv -subscribers data/subscribers.csv
 ```
 
+Для повторения того же набора записей укажите тот же seed:
+
+```bash
+go run ./cmd/generator -count 100 -seed 42 -out result.csv
+```
+
+По умолчанию используется seed `42`.
+
+## Генератор местоположений
+
+Из каталога `backend` запустите:
+
+```bash
+go run ./cmd/location-generator
+```
+
+Будет создан `locations.csv` с 10 000 строками. Количество, имя файла и seed можно задать флагами:
+
+```bash
+go run ./cmd/location-generator -count 20000 -out locations.csv -seed 42
+```
+
+CSV связывает LAC и cell ID с сетевым элементом, charging ID, source file, временем поступления и часовым поясом. Offset в `ingest_time` соответствует значению `time_zone`.
+
 На данный момент генерация абсолютно тупая. Пойдёт для начала работы над медиацией
