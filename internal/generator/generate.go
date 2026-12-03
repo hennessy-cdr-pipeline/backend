@@ -18,12 +18,17 @@ type Config struct {
 	Seed            int64
 	VoiceCount      int
 	SMSCount        int
+	Period          *Period
 }
 
 // GenerateCSV creates the configured voice and SMS streams in a single CDR file.
 func GenerateCSV(cfg Config) error {
 	if cfg.VoiceCount < 0 || cfg.SMSCount < 0 {
 		return errors.New("количество записей не может быть отрицательным")
+	}
+	schedule, err := newEventSchedule(cfg.Period)
+	if err != nil {
+		return err
 	}
 	subscribers, err := loadSubscribers(cfg.SubscribersPath)
 	if err != nil {
@@ -37,11 +42,11 @@ func GenerateCSV(cfg Config) error {
 	if err != nil {
 		return err
 	}
-	writeErr := writeStreams(f, cfg, subscribers)
+	writeErr := writeStreams(f, cfg, subscribers, schedule)
 	return errors.Join(writeErr, f.Close())
 }
 
-func writeStreams(f *os.File, cfg Config, subscribers []subscriber) error {
+func writeStreams(f *os.File, cfg Config, subscribers []subscriber, schedule eventSchedule) error {
 	seeds := rand.New(rand.NewSource(cfg.Seed))
 	voiceWeights, smsWeights := cumulativeSubscriberWeights(subscribers)
 	streams := [...]struct {
@@ -62,7 +67,8 @@ func writeStreams(f *os.File, cfg Config, subscribers []subscriber) error {
 			typ := stream.types[rng.Intn(len(stream.types))]
 			// Each subscriber owns an interval whose size is their weight in this stream.
 			index, _ := slices.BinarySearch(stream.cumulativeWeights, 1+rng.Intn(totalWeight))
-			if err := AppendRecord(f, newRecord(sequence, typ, subscribers[index], rng)); err != nil {
+			start := schedule.sample(rng)
+			if err := AppendRecord(f, newRecord(sequence, typ, subscribers[index], start, rng)); err != nil {
 				return err
 			}
 		}
@@ -121,8 +127,7 @@ func loadSubscribers(path string) ([]subscriber, error) {
 	return result, nil
 }
 
-func newRecord(sequence int, typ string, served subscriber, rng *rand.Rand) CDRRecord {
-	start := fieldStartTime(rng)
+func newRecord(sequence int, typ string, served subscriber, start time.Time, rng *rand.Rand) CDRRecord {
 	entity := fieldRecordingEntity(rng)
 	partial := fieldPartialType()
 	roamingEvent := fieldIsRoamingEvent(typ, served)
@@ -170,11 +175,6 @@ func fieldCalledNumber(recordType string, s subscriber, sequence int) string {
 	return fieldOtherNumber(sequence)
 }
 func fieldOtherNumber(sequence int) string { return fmt.Sprintf("7900%07d", sequence) }
-func fieldStartTime(rng *rand.Rand) time.Time {
-	moscow := time.FixedZone("MSK", 3*60*60)
-	yearStart := time.Date(2026, 1, 1, 0, 0, 0, 0, moscow)
-	return yearStart.Add(time.Duration(rng.Intn(365*24*60)) * time.Minute)
-}
 func fieldDurationSec(recordType string, rng *rand.Rand) int {
 	if recordType == "SMS_MO" || recordType == "SMS_MT" {
 		return 0

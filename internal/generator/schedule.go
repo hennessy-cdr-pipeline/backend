@@ -1,0 +1,73 @@
+package generator
+
+import (
+	"fmt"
+	"math/rand"
+	"slices"
+	"time"
+)
+
+const (
+	DefaultStartDate = "2026-01-01"
+	DefaultDays      = 365
+)
+
+// Period describes a range of calendar days in Moscow time.
+type Period struct {
+	StartDate string // YYYY-MM-DD, inclusive
+	Days      int    // 30–365
+}
+
+type eventSchedule struct {
+	start             time.Time
+	cumulativeWeights []int
+}
+
+var weekdayHourWeights = [24]int{
+	1, 1, 1, 1, 1, 1, 2, 4, 8, 10, 7, 5,
+	5, 5, 5, 5, 6, 9, 12, 12, 9, 6, 4, 2,
+}
+
+var weekendHourWeights = [24]int{
+	1, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 6,
+	7, 6, 5, 5, 5, 6, 7, 8, 7, 5, 3, 2,
+}
+
+func newEventSchedule(period *Period) (eventSchedule, error) {
+	if period == nil {
+		period = &Period{StartDate: DefaultStartDate, Days: DefaultDays}
+	}
+	if period.Days < 30 || period.Days > 365 {
+		return eventSchedule{}, fmt.Errorf("длительность периода должна быть от 30 до 365 дней, получено %d", period.Days)
+	}
+	moscow := time.FixedZone("MSK", 3*60*60)
+	start, err := time.ParseInLocation(time.DateOnly, period.StartDate, moscow)
+	if err != nil {
+		return eventSchedule{}, fmt.Errorf("некорректная дата начала %q, ожидается YYYY-MM-DD: %w", period.StartDate, err)
+	}
+	if start.AddDate(0, 0, period.Days).Year() > 9999 {
+		return eventSchedule{}, fmt.Errorf("конец периода выходит за пределы формата RFC3339")
+	}
+
+	cumulative := make([]int, 0, period.Days*24)
+	total := 0
+	for offset := 0; offset < period.Days; offset++ {
+		day := start.AddDate(0, 0, offset).Weekday()
+		weights := weekdayHourWeights
+		if day == time.Saturday || day == time.Sunday {
+			weights = weekendHourWeights
+		}
+		for _, weight := range weights {
+			total += weight
+			cumulative = append(cumulative, total)
+		}
+	}
+	return eventSchedule{start: start, cumulativeWeights: cumulative}, nil
+}
+
+func (s eventSchedule) sample(rng *rand.Rand) time.Time {
+	total := s.cumulativeWeights[len(s.cumulativeWeights)-1]
+	hour, _ := slices.BinarySearch(s.cumulativeWeights, 1+rng.Intn(total))
+	minute := rng.Intn(60)
+	return s.start.Add(time.Duration(hour)*time.Hour + time.Duration(minute)*time.Minute)
+}
