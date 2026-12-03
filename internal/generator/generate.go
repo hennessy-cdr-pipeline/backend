@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"os"
 	"slices"
@@ -179,7 +180,18 @@ func fieldDurationSec(recordType string, rng *rand.Rand) int {
 	if recordType == "SMS_MO" || recordType == "SMS_MT" {
 		return 0
 	}
-	return 1 + rng.Intn(2*60*60)
+	const (
+		medianSeconds = 90
+		logStdDev     = 1.4
+		maxSeconds    = 2 * 60 * 60
+	)
+	for {
+		seconds := math.Round(medianSeconds * math.Exp(logStdDev*rng.NormFloat64()))
+		// Resample outliers so the bounds do not accumulate clipped calls.
+		if seconds >= 1 && seconds <= maxSeconds {
+			return int(seconds)
+		}
+	}
 }
 func fieldCauseForTerm() string { return "NORMAL_RELEASE" }
 func fieldIsRoamingEvent(recordType string, s subscriber) bool {
