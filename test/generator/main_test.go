@@ -22,6 +22,7 @@ func TestGeneratorWritesHomeAndRoamingRecords(t *testing.T) {
 
 	cmd := exec.Command("go", "run", "./cmd/generator",
 		"-count", "6000",
+		"-clean",
 		"-days", "30",
 		"-out", outputPath,
 		"-subscribers", "data/subscribers.csv",
@@ -131,7 +132,7 @@ func TestGeneratorSeedReproducibility(t *testing.T) {
 		t.Helper()
 		outputPath := filepath.Join(t.TempDir(), "cdr.csv")
 		cmd := exec.Command("go", "run", "./cmd/generator",
-			"-voice-count", "13", "-sms-count", "7", "-out", outputPath,
+			"-voice-count", "3000", "-sms-count", "3000", "-out", outputPath,
 			"-start-date", "2028-02-14", "-days", "30",
 			"-subscribers", "data/subscribers.csv", "-seed", seed)
 		cmd.Dir = backendDir
@@ -178,6 +179,7 @@ func TestGeneratorStreamCounts(t *testing.T) {
 			cmd := exec.Command("go", "run", "./cmd/generator",
 				"-voice-count", strconv.Itoa(tc.voiceCount),
 				"-sms-count", strconv.Itoa(tc.smsCount),
+				"-clean",
 				"-out", outputPath,
 			)
 			cmd.Dir = backendDir

@@ -16,7 +16,7 @@ import (
 func TestGeneratorUsesSeasonalityInConfiguredPeriod(t *testing.T) {
 	outputPath := filepath.Join(t.TempDir(), "cdr.csv")
 	cmd := exec.Command("go", "run", "./cmd/generator",
-		"-start-date", "2028-02-14", "-days", "30", "-count", "10000", "-seed", "42", "-out", outputPath)
+		"-start-date", "2028-02-14", "-days", "30", "-count", "10000", "-seed", "42", "-clean", "-out", outputPath)
 	cmd.Dir = filepath.Join("..", "..")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generator failed: %v\n%s", err, output)
