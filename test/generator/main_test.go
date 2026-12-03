@@ -18,12 +18,18 @@ func TestGeneratorWritesValidRoamingCalls(t *testing.T) {
 		t.Fatal("could not locate test source file")
 	}
 	backendDir := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), "../.."))
-	outputPath := filepath.Join(t.TempDir(), "cdr.csv")
+	dir := t.TempDir()
+	outputPath := filepath.Join(dir, "cdr.csv")
+	subscribersPath := filepath.Join(dir, "subscribers.csv")
+	registry := "msisdn,imsi,mcc,mnc,registration_date,profile\n79161234570,250011234567893,250,01,2022-08-14,roamer\n"
+	if err := os.WriteFile(subscribersPath, []byte(registry), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	cmd := exec.Command("go", "run", "./cmd/generator",
 		"-count", "20",
 		"-out", outputPath,
-		"-subscribers", "data/subscribers.csv",
+		"-subscribers", subscribersPath,
 		"-seed", "42",
 	)
 	cmd.Dir = backendDir
@@ -94,8 +100,8 @@ func TestGeneratorWritesValidRoamingCalls(t *testing.T) {
 			t.Errorf("non-roaming record has partner_plmn %q", value("partner_plmn"))
 		}
 	}
-	if roamingCalls == 0 {
-		t.Fatal("generator produced no roaming voice calls")
+	if roamingCalls != 10 {
+		t.Fatalf("got %d roaming voice calls, want 10", roamingCalls)
 	}
 }
 
