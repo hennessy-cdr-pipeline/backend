@@ -116,6 +116,7 @@ func TestGeneratorSeedReproducibility(t *testing.T) {
 		outputPath := filepath.Join(t.TempDir(), "cdr.csv")
 		cmd := exec.Command("go", "run", "./cmd/generator",
 			"-voice-count", "13", "-sms-count", "7", "-out", outputPath,
+			"-start-date", "2028-02-14", "-days", "30",
 			"-subscribers", "data/subscribers.csv", "-seed", seed)
 		cmd.Dir = backendDir
 		if output, err := cmd.CombinedOutput(); err != nil {

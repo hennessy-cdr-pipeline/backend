@@ -12,12 +12,15 @@ const defaultCount = 10
 
 func main() {
 	count := flag.Int("count", defaultCount, "общее количество CDR-записей при стандартном распределении")
-	cfg := generator.Config{}
+	period := generator.Period{}
+	cfg := generator.Config{Period: &period}
 	flag.StringVar(&cfg.OutputPath, "out", "cdr_report.csv", "путь к выходному CDR CSV-файлу")
 	flag.StringVar(&cfg.SubscribersPath, "subscribers", "data/subscribers.csv", "путь к справочнику абонентов")
 	flag.Int64Var(&cfg.Seed, "seed", 42, "seed генератора случайных чисел")
 	flag.IntVar(&cfg.VoiceCount, "voice-count", defaultCount/2, "количество звонков")
 	flag.IntVar(&cfg.SMSCount, "sms-count", defaultCount/2, "количество SMS")
+	flag.StringVar(&period.StartDate, "start-date", generator.DefaultStartDate, "первый день периода в формате YYYY-MM-DD (MSK)")
+	flag.IntVar(&period.Days, "days", generator.DefaultDays, "длительность периода в днях (30–365)")
 	flag.Parse()
 
 	var countSet, streamCountSet bool
