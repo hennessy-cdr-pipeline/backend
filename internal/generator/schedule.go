@@ -46,6 +46,11 @@ func newEventSchedule(period *Period) (eventSchedule, error) {
 	if err != nil {
 		return eventSchedule{}, fmt.Errorf("некорректная дата начала %q, ожидается YYYY-MM-DD: %w", period.StartDate, err)
 	}
+	for _, entity := range recordingEntities {
+		if start.Add(entity.clockSkew).Year() < 0 {
+			return eventSchedule{}, fmt.Errorf("дата начала с учётом смещения часов %s выходит за пределы формата RFC3339", entity.name)
+		}
+	}
 	if start.AddDate(0, 0, period.Days).Year() > 9999 {
 		return eventSchedule{}, fmt.Errorf("конец периода выходит за пределы формата RFC3339")
 	}

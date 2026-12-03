@@ -77,7 +77,7 @@ func TestGeneratorPlansRoamingTrips(t *testing.T) {
 			for i, name := range rows[0] {
 				columns[name] = i
 			}
-			for _, name := range []string{"served_msisdn", "start_time", "roaming_flag", "mcc", "mnc", "partner_plmn"} {
+			for _, name := range []string{"served_msisdn", "ingest_time", "roaming_flag", "mcc", "mnc", "partner_plmn"} {
 				if _, ok := columns[name]; !ok {
 					t.Fatalf("CSV header is missing %q", name)
 				}
@@ -89,9 +89,9 @@ func TestGeneratorPlansRoamingTrips(t *testing.T) {
 				if subscriber == nil {
 					t.Fatalf("unexpected subscriber %s", msisdn)
 				}
-				at, err := time.Parse(time.RFC3339, row[columns["start_time"]])
-				if err != nil || at.Before(start) || !at.Before(end) {
-					t.Fatalf("invalid start_time %q for period [%s, %s)", row[columns["start_time"]], start, end)
+				at := simulatedStartFromIngest(t, row[columns["ingest_time"]])
+				if at.Before(start) || !at.Before(end) {
+					t.Fatalf("simulated start %s is outside [%s, %s)", at, start, end)
 				}
 				day := at.Sub(start) / (24 * time.Hour)
 				flag := row[columns["roaming_flag"]]
