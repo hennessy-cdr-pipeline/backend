@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"testing"
 )
@@ -72,6 +73,9 @@ func TestGeneratorWritesValidRoamingCalls(t *testing.T) {
 		if (typ == "MOC" || typ == "MTC") && duration == 0 {
 			t.Errorf("voice call has zero duration")
 		}
+		if (typ == "SMS_MO" || typ == "SMS_MT") && duration != 0 {
+			t.Errorf("%s duration = %d, want 0", typ, duration)
+		}
 		if value("partial_type") == "NONE" && value("sequence_number") != "1" {
 			t.Errorf("NONE partial has sequence_number %q, want 1", value("sequence_number"))
 		}
@@ -105,7 +109,7 @@ func TestGeneratorSeedReproducibility(t *testing.T) {
 		t.Helper()
 		outputPath := filepath.Join(t.TempDir(), "cdr.csv")
 		cmd := exec.Command("go", "run", "./cmd/generator",
-			"-count", "20", "-out", outputPath,
+			"-voice-count", "13", "-sms-count", "7", "-out", outputPath,
 			"-subscribers", "data/subscribers.csv", "-seed", seed)
 		cmd.Dir = backendDir
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -125,5 +129,69 @@ func TestGeneratorSeedReproducibility(t *testing.T) {
 	}
 	if bytes.Equal(first, run("43")) {
 		t.Fatal("different seeds produced identical CSV output")
+	}
+}
+
+func TestGeneratorStreamCounts(t *testing.T) {
+	_, sourceFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("could not locate test source file")
+	}
+	backendDir := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), "../.."))
+
+	cases := []struct {
+		name       string
+		voiceCount int
+		smsCount   int
+	}{
+		{name: "mixed", voiceCount: 7, smsCount: 13},
+		{name: "voice only", voiceCount: 5},
+		{name: "SMS only", smsCount: 5},
+		{name: "empty"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outputPath := filepath.Join(t.TempDir(), "cdr.csv")
+			cmd := exec.Command("go", "run", "./cmd/generator",
+				"-voice-count", strconv.Itoa(tc.voiceCount),
+				"-sms-count", strconv.Itoa(tc.smsCount),
+				"-out", outputPath,
+			)
+			cmd.Dir = backendDir
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("generator failed: %v\n%s", err, output)
+			}
+
+			data, err := os.ReadFile(outputPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) == 0 {
+				t.Fatal("CSV header is missing")
+			}
+			typeColumn := slices.Index(rows[0], "record_type")
+			if typeColumn < 0 {
+				t.Fatal("CSV header is missing record_type")
+			}
+			voiceCount, smsCount := 0, 0
+			for _, row := range rows[1:] {
+				switch row[typeColumn] {
+				case "MOC", "MTC":
+					voiceCount++
+				case "SMS_MO", "SMS_MT":
+					smsCount++
+				default:
+					t.Errorf("unexpected record type %q", row[typeColumn])
+				}
+			}
+			if voiceCount != tc.voiceCount || smsCount != tc.smsCount {
+				t.Errorf("got %d calls and %d SMS, want %d calls and %d SMS",
+					voiceCount, smsCount, tc.voiceCount, tc.smsCount)
+			}
+		})
 	}
 }

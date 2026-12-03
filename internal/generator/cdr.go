@@ -1,4 +1,4 @@
-package cdr_generator
+package generator
 
 import (
 	"encoding/csv"
