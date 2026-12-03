@@ -20,6 +20,7 @@ type Period struct {
 
 type eventSchedule struct {
 	start             time.Time
+	days              int
 	cumulativeWeights []int
 }
 
@@ -62,7 +63,7 @@ func newEventSchedule(period *Period) (eventSchedule, error) {
 			cumulative = append(cumulative, total)
 		}
 	}
-	return eventSchedule{start: start, cumulativeWeights: cumulative}, nil
+	return eventSchedule{start: start, days: period.Days, cumulativeWeights: cumulative}, nil
 }
 
 func (s eventSchedule) sample(rng *rand.Rand) time.Time {

@@ -12,24 +12,19 @@ import (
 	"testing"
 )
 
-func TestGeneratorWritesValidRoamingCalls(t *testing.T) {
+func TestGeneratorWritesHomeAndRoamingRecords(t *testing.T) {
 	_, sourceFile, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("could not locate test source file")
 	}
 	backendDir := filepath.Clean(filepath.Join(filepath.Dir(sourceFile), "../.."))
-	dir := t.TempDir()
-	outputPath := filepath.Join(dir, "cdr.csv")
-	subscribersPath := filepath.Join(dir, "subscribers.csv")
-	registry := "msisdn,imsi,mcc,mnc,registration_date,profile\n79161234570,250011234567893,250,01,2022-08-14,roamer\n"
-	if err := os.WriteFile(subscribersPath, []byte(registry), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	outputPath := filepath.Join(t.TempDir(), "cdr.csv")
 
 	cmd := exec.Command("go", "run", "./cmd/generator",
-		"-count", "20",
+		"-count", "6000",
+		"-days", "30",
 		"-out", outputPath,
-		"-subscribers", subscribersPath,
+		"-subscribers", "data/subscribers.csv",
 		"-seed", "42",
 	)
 	cmd.Dir = backendDir
@@ -48,8 +43,8 @@ func TestGeneratorWritesValidRoamingCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 21 { // header + 20 records
-		t.Fatalf("CSV has %d rows, want 21", len(rows))
+	if len(rows) != 6001 { // header + 6000 records
+		t.Fatalf("CSV has %d rows, want 6001", len(rows))
 	}
 	columns := make(map[string]int, len(rows[0]))
 	for i, name := range rows[0] {
@@ -61,7 +56,8 @@ func TestGeneratorWritesValidRoamingCalls(t *testing.T) {
 		}
 	}
 
-	roamingCalls := 0
+	type counts struct{ homeCalls, homeSMS, roamingCalls, roamingSMS int }
+	roamers := map[string]*counts{"79161234570": {}, "79161234575": {}}
 	for _, row := range rows[1:] {
 		value := func(name string) string { return row[columns[name]] }
 		typ := value("record_type")
@@ -85,23 +81,43 @@ func TestGeneratorWritesValidRoamingCalls(t *testing.T) {
 		if value("partial_type") == "NONE" && value("sequence_number") != "1" {
 			t.Errorf("NONE partial has sequence_number %q, want 1", value("sequence_number"))
 		}
-		if value("roaming_flag") == "true" {
-			roamingCalls++
-			if typ != "MOC" && typ != "MTC" {
-				t.Errorf("SMS record %s unexpectedly marked as roaming", typ)
+		isSMS := typ == "SMS_MO" || typ == "SMS_MT"
+		traveler := roamers[value("served_msisdn")]
+		switch value("roaming_flag") {
+		case "true":
+			if traveler == nil {
+				t.Fatalf("unexpected roaming subscriber %s", value("served_msisdn"))
+			}
+			if isSMS {
+				traveler.roamingSMS++
+			} else {
+				traveler.roamingCalls++
 			}
 			if value("mcc") != "262" || value("mnc") != "01" {
 				t.Errorf("roaming record uses PLMN %s/%s, want 262/01", value("mcc"), value("mnc"))
 			}
-			if value("partner_plmn") == "" {
-				t.Error("roaming record has empty partner_plmn")
+			if value("partner_plmn") != "26201" {
+				t.Errorf("roaming record has partner_plmn %q, want 26201", value("partner_plmn"))
 			}
-		} else if value("partner_plmn") != "" {
-			t.Errorf("non-roaming record has partner_plmn %q", value("partner_plmn"))
+		case "false":
+			if value("mcc") != "250" || value("mnc") != "01" || value("partner_plmn") != "" {
+				t.Errorf("home record has MCC/MNC %s/%s and partner_plmn %q", value("mcc"), value("mnc"), value("partner_plmn"))
+			}
+			if traveler != nil {
+				if isSMS {
+					traveler.homeSMS++
+				} else {
+					traveler.homeCalls++
+				}
+			}
+		default:
+			t.Fatalf("invalid roaming_flag %q", value("roaming_flag"))
 		}
 	}
-	if roamingCalls != 10 {
-		t.Fatalf("got %d roaming voice calls, want 10", roamingCalls)
+	for msisdn, traveler := range roamers {
+		if traveler.homeCalls == 0 || traveler.homeSMS == 0 || traveler.roamingCalls == 0 || traveler.roamingSMS == 0 {
+			t.Errorf("subscriber %s should have both home and roaming calls and SMS, got %+v", msisdn, *traveler)
+		}
 	}
 }
 

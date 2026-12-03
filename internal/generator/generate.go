@@ -52,16 +52,18 @@ func writeStreams(f *os.File, cfg Config, subscribers []subscriber, schedule eve
 	voiceWeights, smsWeights := cumulativeSubscriberWeights(subscribers)
 	streams := [...]struct {
 		count             int
+		seed              int64
 		types             [2]string
 		cumulativeWeights []int
 	}{
-		{cfg.VoiceCount, [2]string{"MOC", "MTC"}, voiceWeights},
-		{cfg.SMSCount, [2]string{"SMS_MO", "SMS_MT"}, smsWeights},
+		{cfg.VoiceCount, seeds.Int63(), [2]string{"MOC", "MTC"}, voiceWeights},
+		{cfg.SMSCount, seeds.Int63(), [2]string{"SMS_MO", "SMS_MT"}, smsWeights},
 	}
+	trips := planRoamingTrips(subscribers, schedule.start, schedule.days, rand.New(rand.NewSource(seeds.Int63())))
 
 	sequence := 0
 	for _, stream := range streams {
-		rng := rand.New(rand.NewSource(seeds.Int63()))
+		rng := rand.New(rand.NewSource(stream.seed))
 		totalWeight := stream.cumulativeWeights[len(subscribers)-1]
 		for i := 0; i < stream.count; i++ {
 			sequence++
@@ -69,7 +71,7 @@ func writeStreams(f *os.File, cfg Config, subscribers []subscriber, schedule eve
 			// Each subscriber owns an interval whose size is their weight in this stream.
 			index, _ := slices.BinarySearch(stream.cumulativeWeights, 1+rng.Intn(totalWeight))
 			start := schedule.sample(rng)
-			if err := AppendRecord(f, newRecord(sequence, typ, subscribers[index], start, rng)); err != nil {
+			if err := AppendRecord(f, newRecord(sequence, typ, subscribers[index], start, trips[index].contains(start), rng)); err != nil {
 				return err
 			}
 		}
@@ -128,12 +130,18 @@ func loadSubscribers(path string) ([]subscriber, error) {
 	return result, nil
 }
 
-func newRecord(sequence int, typ string, served subscriber, start time.Time, rng *rand.Rand) CDRRecord {
+func newRecord(sequence int, typ string, served subscriber, start time.Time, roaming bool, rng *rand.Rand) CDRRecord {
 	entity := fieldRecordingEntity(rng)
 	partial := fieldPartialType()
-	roamingEvent := fieldIsRoamingEvent(typ, served)
-	mcc, mnc := fieldMCC(served, roamingEvent), fieldMNC(served, roamingEvent)
-	roaming := fieldRoamingFlag(mcc, mnc)
+	mcc, mnc := served.mcc, served.mnc
+	partnerPLMN := ""
+	if roaming {
+		mcc, mnc = "262", "01"
+		if mcc == served.mcc && mnc == served.mnc {
+			mnc = "02"
+		}
+		partnerPLMN = mcc + mnc
+	}
 
 	return CDRRecord{
 		RecordID:        fieldRecordID(sequence),
@@ -156,7 +164,7 @@ func newRecord(sequence int, typ string, served subscriber, start time.Time, rng
 		IngestTime:      fieldIngestTime(start),
 		SourceFile:      fieldSourceFile(entity, start),
 		RoamingFlag:     roaming,
-		PartnerPLMN:     fieldPartnerPLMN(roaming),
+		PartnerPLMN:     partnerPLMN,
 	}
 }
 
@@ -193,24 +201,7 @@ func fieldDurationSec(recordType string, rng *rand.Rand) int {
 		}
 	}
 }
-func fieldCauseForTerm() string { return "NORMAL_RELEASE" }
-func fieldIsRoamingEvent(recordType string, s subscriber) bool {
-	return s.profile == "roamer" && (recordType == "MOC" || recordType == "MTC")
-}
-func fieldMCC(s subscriber, roaming bool) string {
-	if roaming {
-		return fieldPartnerMCC()
-	}
-	return s.mcc
-}
-func fieldMNC(s subscriber, roaming bool) string {
-	if roaming {
-		return fieldPartnerMNC()
-	}
-	return s.mnc
-}
-func fieldPartnerMCC() string           { return "262" }
-func fieldPartnerMNC() string           { return "01" }
+func fieldCauseForTerm() string         { return "NORMAL_RELEASE" }
 func fieldLAC(rng *rand.Rand) string    { return strconv.Itoa(1 + rng.Intn(65535)) }
 func fieldCellID(rng *rand.Rand) string { return fmt.Sprintf("0x%04X", rng.Intn(65536)) }
 func fieldRecordingEntity(rng *rand.Rand) string {
@@ -228,11 +219,4 @@ func fieldSequenceNumber(partialType string) int {
 func fieldIngestTime(start time.Time) time.Time { return start.Add(5 * time.Minute) }
 func fieldSourceFile(entity string, start time.Time) string {
 	return fmt.Sprintf("%s_%s.csv", entity, start.Format("20060102_15"))
-}
-func fieldRoamingFlag(mcc, mnc string) bool { return mcc != "250" || mnc != "01" }
-func fieldPartnerPLMN(roaming bool) string {
-	if !roaming {
-		return ""
-	}
-	return fieldPartnerMCC() + fieldPartnerMNC()
 }
