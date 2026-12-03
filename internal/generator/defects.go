@@ -3,7 +3,6 @@ package generator
 import (
 	"math"
 	"math/rand"
-	"os"
 	"time"
 )
 
@@ -53,26 +52,24 @@ func (s *defectSampler) pick(rng *rand.Rand) bool {
 }
 
 type streamOutput struct {
-	file     *os.File
+	emit     func(CDRRecord)
 	sequence int
 	defects  *defectPlan
 }
 
-func (o *streamOutput) writeEvent(record CDRRecord, simulatedStart time.Time, remainingInStream int) error {
+func (o *streamOutput) writeEvent(record CDRRecord, simulatedStart time.Time, remainingInStream int) {
 	if p := o.defects; p != nil && record.DurationSec > 0 {
 		if p.failCall(remainingInStream) {
 			record.CauseForTerm = "UNSUCCESSFUL_ATTEMPT"
 			record.DurationSec = 0
 		} else if record.DurationSec >= longCallSeconds && p.partials.pick(p.rng) {
 			for _, part := range splitCall(record, simulatedStart) {
-				if err := o.writeRecord(part); err != nil {
-					return err
-				}
+				o.writeRecord(part)
 			}
-			return nil
+			return
 		}
 	}
-	return o.writeRecord(record)
+	o.writeRecord(record)
 }
 
 func splitCall(record CDRRecord, simulatedStart time.Time) [3]CDRRecord {
@@ -85,7 +82,7 @@ func splitCall(record CDRRecord, simulatedStart time.Time) [3]CDRRecord {
 		part.PartialType = partialType
 		part.StartTime = record.StartTime.Add(elapsed)
 		part.IngestTime = record.IngestTime.Add(elapsed)
-		part.SourceFile = fieldSourceFile(record.RecordingEntity, simulatedStart.Add(elapsed))
+		part.SourceFile = hourlyCDRFilename(record.RecordingEntity, simulatedStart.Add(elapsed))
 		if partialType == "LAST" {
 			part.DurationSec = record.DurationSec - i*sectionSeconds
 		} else {
@@ -97,18 +94,15 @@ func splitCall(record CDRRecord, simulatedStart time.Time) [3]CDRRecord {
 	return parts
 }
 
-func (o *streamOutput) writeRecord(record CDRRecord) error {
+func (o *streamOutput) writeRecord(record CDRRecord) {
 	o.sequence++
 	record.RecordID = fieldRecordID(o.sequence)
 	p := o.defects
 	if p != nil && p.late.pick(p.rng) {
 		record.IngestTime = record.IngestTime.Add(6*time.Hour + time.Duration(p.rng.Intn(6*60+1))*time.Minute)
 	}
-	if err := AppendRecord(o.file, record); err != nil {
-		return err
-	}
+	o.emit(record)
 	if p != nil && p.duplicates.pick(p.rng) {
-		return AppendRecord(o.file, record)
+		o.emit(record)
 	}
-	return nil
 }

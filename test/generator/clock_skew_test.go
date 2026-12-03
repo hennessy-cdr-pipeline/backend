@@ -72,7 +72,7 @@ func TestGeneratorUsesRecordingEntityClockSkew(t *testing.T) {
 			t.Fatalf("%s has clock skew %s, want %s", entity, got, want)
 		}
 		hour := actualStart.Format("20060102_15")
-		if source, wantSource := row[columns["source_file"]], entity+"_"+hour+".csv"; source != wantSource {
+		if source, wantSource := row[columns["source_file"]], filepath.Base(cfg.OutputPath); source != wantSource {
 			t.Fatalf("source_file = %q, want %q", source, wantSource)
 		}
 		crossedHour = crossedHour || recordedStart.Format("20060102_15") != hour

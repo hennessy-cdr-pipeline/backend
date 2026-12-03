@@ -8,13 +8,15 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"time"
 )
 
 type Config struct {
-	OutputPath      string
+	OutputPath      string // Single CDR file. Mutually exclusive with OutputDir.
+	OutputDir       string // Directory for hourly CDR files.
 	SubscribersPath string
 	Seed            int64
 	VoiceCount      int
@@ -23,8 +25,11 @@ type Config struct {
 	Clean           bool
 }
 
-// GenerateCSV creates the configured voice and SMS streams in a single CDR file.
+// GenerateCSV writes the configured voice and SMS streams to CSV.
 func GenerateCSV(cfg Config) error {
+	if (cfg.OutputDir == "") == (cfg.OutputPath == "") {
+		return errors.New("укажите ровно один путь вывода: каталог или CSV-файл")
+	}
 	if cfg.VoiceCount < 0 || cfg.SMSCount < 0 {
 		return errors.New("количество записей не может быть отрицательным")
 	}
@@ -43,15 +48,28 @@ func GenerateCSV(cfg Config) error {
 		return errors.New("справочник абонентов пуст")
 	}
 
-	f, err := CreateReport(cfg.OutputPath)
+	if cfg.OutputDir != "" {
+		windows := make(map[string][]CDRRecord)
+		generateStreams(cfg, subscribers, schedule, func(record CDRRecord) {
+			windows[record.SourceFile] = append(windows[record.SourceFile], record)
+		})
+		return writeWindowFiles(cfg.OutputDir, windows)
+	}
+
+	var records []CDRRecord
+	name := filepath.Base(cfg.OutputPath)
+	generateStreams(cfg, subscribers, schedule, func(record CDRRecord) {
+		record.SourceFile = name
+		records = append(records, record)
+	})
+	f, err := os.Create(cfg.OutputPath)
 	if err != nil {
 		return err
 	}
-	writeErr := writeStreams(f, cfg, subscribers, schedule)
-	return errors.Join(writeErr, f.Close())
+	return writeSortedCSV(f, records)
 }
 
-func writeStreams(f *os.File, cfg Config, subscribers []subscriber, schedule eventSchedule) error {
+func generateStreams(cfg Config, subscribers []subscriber, schedule eventSchedule, emit func(CDRRecord)) {
 	seeds := rand.New(rand.NewSource(cfg.Seed))
 	voiceWeights, smsWeights := cumulativeSubscriberWeights(subscribers)
 	streams := [...]struct {
@@ -64,7 +82,7 @@ func writeStreams(f *os.File, cfg Config, subscribers []subscriber, schedule eve
 		{cfg.SMSCount, seeds.Int63(), [2]string{"SMS_MO", "SMS_MT"}, smsWeights},
 	}
 	trips := planRoamingTrips(subscribers, schedule.start, schedule.days, rand.New(rand.NewSource(seeds.Int63())))
-	output := streamOutput{file: f}
+	output := streamOutput{emit: emit}
 	if !cfg.Clean {
 		output.defects = newDefectPlan(cfg.VoiceCount, cfg.SMSCount, rand.New(rand.NewSource(seeds.Int63())))
 	}
@@ -80,12 +98,9 @@ func writeStreams(f *os.File, cfg Config, subscribers []subscriber, schedule eve
 			index, _ := slices.BinarySearch(stream.cumulativeWeights, 1+rng.Intn(totalWeight))
 			start := schedule.sample(rng)
 			record := newRecord(sequence, typ, subscribers[index], start, trips[index].contains(start), rng)
-			if err := output.writeEvent(record, start, stream.count-i); err != nil {
-				return err
-			}
+			output.writeEvent(record, start, stream.count-i)
 		}
 	}
-	return nil
 }
 
 type subscriber struct {
@@ -169,7 +184,7 @@ func newRecord(sequence int, typ string, served subscriber, simulatedStart time.
 		SequenceNumber:  1,
 		PartialType:     "NONE",
 		IngestTime:      fieldIngestTime(simulatedStart),
-		SourceFile:      fieldSourceFile(entity.name, simulatedStart),
+		SourceFile:      hourlyCDRFilename(entity.name, simulatedStart),
 		RoamingFlag:     roaming,
 		PartnerPLMN:     partnerPLMN,
 	}
@@ -226,6 +241,3 @@ func fieldRecordingEntity(rng *rand.Rand) recordingEntity {
 }
 func fieldChargingID(sequence int) string       { return fmt.Sprintf("charge-%08d", sequence) }
 func fieldIngestTime(start time.Time) time.Time { return start.Add(5 * time.Minute) }
-func fieldSourceFile(entity string, start time.Time) string {
-	return fmt.Sprintf("%s_%s.csv", entity, start.Format("20060102_15"))
-}

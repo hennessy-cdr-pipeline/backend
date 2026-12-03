@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,6 +85,9 @@ func TestGeneratorEmitsCDRDefects(t *testing.T) {
 			t.Fatalf("defect in clean event %s", id)
 		}
 		rows := byChargingID[id]
+		slices.SortFunc(rows, func(a, b []string) int {
+			return strings.Compare(value(a, "sequence_number"), value(b, "sequence_number"))
+		})
 		wantDuration := seconds(base)
 		isFailed := len(rows) == 1 && value(rows[0], "cause_for_term") == "UNSUCCESSFUL_ATTEMPT"
 		if isFailed {
@@ -106,7 +110,6 @@ func TestGeneratorEmitsCDRDefects(t *testing.T) {
 		}
 
 		baseStart, baseIngest := stamp(base, "start_time"), stamp(base, "ingest_time")
-		simulatedStart := simulatedStartFromIngest(t, value(base, "ingest_time"))
 		elapsed := 0
 		for i, row := range rows {
 			wantCause := "NORMAL_RELEASE"
@@ -129,7 +132,7 @@ func TestGeneratorEmitsCDRDefects(t *testing.T) {
 			if !start.Equal(baseStart.Add(offset)) {
 				t.Fatalf("event %s has an incorrect start time for part %d", id, i+1)
 			}
-			wantSource := value(base, "recording_entity") + "_" + simulatedStart.Add(offset).Format("20060102_15") + ".csv"
+			wantSource := filepath.Base(cfg.OutputPath)
 			if value(row, "source_file") != wantSource {
 				t.Fatalf("event %s has an incorrect source file for part %d", id, i+1)
 			}
