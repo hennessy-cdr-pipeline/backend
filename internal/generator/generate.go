@@ -1,7 +1,9 @@
 package generator
 
 import (
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -40,7 +42,7 @@ func GenerateCSV(cfg Config) error {
 	if err != nil {
 		return err
 	}
-	subscribers, err := loadSubscribers(cfg.SubscribersPath)
+	subscribers, subscribersSHA256, err := loadSubscribers(cfg.SubscribersPath)
 	if err != nil {
 		return err
 	}
@@ -53,7 +55,19 @@ func GenerateCSV(cfg Config) error {
 		generateStreams(cfg, subscribers, schedule, func(record CDRRecord) {
 			windows[record.SourceFile] = append(windows[record.SourceFile], record)
 		})
-		return writeWindowFiles(cfg.OutputDir, windows)
+		manifest := cdrManifest{
+			Seed: cfg.Seed,
+			Config: manifestConfig{
+				StartDate:         schedule.start.Format(time.DateOnly),
+				Days:              schedule.days,
+				VoiceCount:        cfg.VoiceCount,
+				SMSCount:          cfg.SMSCount,
+				Clean:             cfg.Clean,
+				Window:            "hour",
+				SubscribersSHA256: subscribersSHA256,
+			},
+		}
+		return writeWindowFiles(cfg.OutputDir, windows, manifest)
 	}
 
 	var records []CDRRecord
@@ -66,7 +80,8 @@ func GenerateCSV(cfg Config) error {
 	if err != nil {
 		return err
 	}
-	return writeSortedCSV(f, records)
+	_, err = writeSortedCSV(f, records)
+	return err
 }
 
 func generateStreams(cfg Config, subscribers []subscriber, schedule eventSchedule, emit func(CDRRecord)) {
@@ -111,14 +126,23 @@ type subscriber struct {
 	profile string
 }
 
-func loadSubscribers(path string) ([]subscriber, error) {
+func loadSubscribers(path string) ([]subscriber, string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("открыть справочник абонентов %q: %w", path, err)
+		return nil, "", fmt.Errorf("открыть справочник абонентов %q: %w", path, err)
 	}
 	defer f.Close()
 
-	reader := csv.NewReader(f)
+	digest := sha256.New()
+	subscribers, err := readSubscribers(io.TeeReader(f, digest))
+	if err != nil {
+		return nil, "", err
+	}
+	return subscribers, hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+func readSubscribers(input io.Reader) ([]subscriber, error) {
+	reader := csv.NewReader(input)
 	header, err := reader.Read()
 	if err != nil {
 		return nil, fmt.Errorf("прочитать заголовок справочника: %w", err)

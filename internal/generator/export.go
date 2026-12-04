@@ -1,9 +1,12 @@
 package generator
 
 import (
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -15,7 +18,7 @@ func hourlyCDRFilename(entity string, simulatedStart time.Time) string {
 	return entity + "_" + simulatedStart.Format("20060102_15") + "00.csv"
 }
 
-func writeWindowFiles(dir string, windows map[string][]CDRRecord) (err error) {
+func writeWindowFiles(dir string, windows map[string][]CDRRecord, manifest cdrManifest) (err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -38,6 +41,7 @@ func writeWindowFiles(dir string, windows map[string][]CDRRecord) (err error) {
 	}
 
 	names := slices.Sorted(maps.Keys(windows))
+	manifest.Files = make([]manifestFile, 0, len(names))
 	created := make([]string, 0, len(names))
 	defer func() {
 		if err != nil {
@@ -53,30 +57,34 @@ func writeWindowFiles(dir string, windows map[string][]CDRRecord) (err error) {
 			return err
 		}
 		created = append(created, path)
-		if err := writeSortedCSV(f, windows[name]); err != nil {
+		records := windows[name]
+		checksum, err := writeSortedCSV(f, records)
+		if err != nil {
 			return err
 		}
+		manifest.Files = append(manifest.Files, manifestFile{Name: name, Records: len(records), SHA256: checksum})
 	}
-	return nil
+	return writeManifest(dir, manifest)
 }
 
-func writeSortedCSV(f *os.File, records []CDRRecord) (err error) {
+func writeSortedCSV(f *os.File, records []CDRRecord) (checksum string, err error) {
 	defer func() { err = errors.Join(err, f.Close()) }()
 	slices.SortStableFunc(records, func(a, b CDRRecord) int {
 		return a.IngestTime.Compare(b.IngestTime)
 	})
-	writer := csv.NewWriter(f)
+	digest := sha256.New()
+	writer := csv.NewWriter(io.MultiWriter(f, digest))
 	if err := writer.Write(csvHeader); err != nil {
-		return fmt.Errorf("write CDR header to %q: %w", f.Name(), err)
+		return "", fmt.Errorf("write CDR header to %q: %w", f.Name(), err)
 	}
 	for _, record := range records {
 		if err := writer.Write(record.toRow()); err != nil {
-			return fmt.Errorf("write CDR %q to %q: %w", record.RecordID, f.Name(), err)
+			return "", fmt.Errorf("write CDR %q to %q: %w", record.RecordID, f.Name(), err)
 		}
 	}
 	writer.Flush()
 	if err := writer.Error(); err != nil {
-		return fmt.Errorf("flush CDR file %q: %w", f.Name(), err)
+		return "", fmt.Errorf("flush CDR file %q: %w", f.Name(), err)
 	}
-	return nil
+	return hex.EncodeToString(digest.Sum(nil)), nil
 }
