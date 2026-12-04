@@ -27,9 +27,18 @@ func GenerateRun(ctx context.Context, databaseURL string, cfg generator.Config) 
 	if err != nil {
 		return runID, fmt.Errorf("запустить прогон %d: %w", runID, err)
 	}
+	return runID, executeGeneration(ctx, databaseURL, runID, attempt, cfg)
+}
+
+func executeGeneration(ctx context.Context, databaseURL string, runID int64, attempt int, cfg generator.Config) error {
 	persisted := false
 	cfg.Persist = func(records iter.Seq[generator.CDRRecord]) error {
-		err := s.saveRecords(ctx, runID, attempt, records)
+		s, err := Open(ctx, databaseURL)
+		if err != nil {
+			return err
+		}
+		defer s.Close(context.Background())
+		err = s.saveRecords(ctx, runID, attempt, records)
 		persisted = err == nil
 		return err
 	}
@@ -41,9 +50,9 @@ func GenerateRun(ctx context.Context, databaseURL string, cfg generator.Config) 
 			}
 			err = errors.Join(err, saveFailedGeneration(databaseURL, runID, attempt, result))
 		}
-		return runID, fmt.Errorf("прогон %d: %w", runID, err)
+		return fmt.Errorf("прогон %d: %w", runID, err)
 	}
-	return runID, nil
+	return nil
 }
 
 func saveFailedGeneration(databaseURL string, runID int64, attempt int, result StageResult) error {

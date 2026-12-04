@@ -71,6 +71,38 @@ Compose применяет миграцию перед запуском гене
 
 Интеграционные тесты сверяют CDR с файлами и проверяют статусы обоих этапов. После миграции задайте `CDR_TEST_DATABASE_URL` со значением `postgres://cdr:cdr_local@127.0.0.1:5432/cdr?sslmode=disable` и выполните `go test ./test/generator -run 'TestGenerator(PersistsCDRs|RunStages)InPostgres' -count=1`.
 
+## Generator Service (gRPC)
+
+Запустите PostgreSQL и примените миграции, затем запустите сервис из `backend`:
+
+```powershell
+docker compose run --rm migrate
+$env:CDR_DATABASE_URL = 'postgres://cdr:cdr_local@127.0.0.1:5432/cdr?sslmode=disable'
+go run ./cmd/generator-service
+```
+
+По умолчанию сервис слушает `127.0.0.1:50051` и пишет CSV и манифест в `cdr_output/run-<run_id>`. Флаги `-listen`, `-out-dir` и `-subscribers` задают адрес, корневой каталог и справочник. На одну БД запускайте один экземпляр Generator Service. После аварийного завершения незавершённые прогоны сервиса перейдут в `failed` при следующем запуске.
+
+`StartRun` возвращает `run_id` сразу после регистрации фоновой задачи. Повтор с тем же `request_id` и теми же настройками возвращает тот же `run_id`. При изменении настроек нужен новый `request_id`. `StopRun` принимает запрос на отмену. Итоговый статус и счётчики хранятся в `cdr_run_stages`.
+
+В другом терминале PowerShell:
+
+```powershell
+'{"requestId":"example-01","config":{"voiceCount":1000,"smsCount":500,"days":30}}' | buf curl --schema . --protocol grpc --http2-prior-knowledge --data '@-' http://127.0.0.1:50051/generator.v1.GeneratorService/StartRun
+'{"runId":"1"}' | buf curl --schema . --protocol grpc --http2-prior-knowledge --data '@-' http://127.0.0.1:50051/generator.v1.GeneratorService/StopRun
+```
+
+Для `StopRun` подставьте идентификатор активного прогона из ответа `StartRun`.
+
+Контракт находится в `proto/generator/v1/generator.proto`. Для обновления Go-кода установите Buf и Go-плагины `protoc-gen-go` (`v1.36.11`) и `protoc-gen-go-grpc` (`v1.6.0`), затем выполните из `backend`:
+
+```bash
+buf lint
+buf generate
+```
+
+Для проверки с живой БД задайте `CDR_TEST_DATABASE_URL` и запустите `go test ./test/generator -run '^TestGeneratorServiceInPostgres$' -count=1 -v`.
+
 ## Эталонные наборы
 
 Из каталога `backend` выполните одну команду:

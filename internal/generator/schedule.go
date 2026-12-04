@@ -38,21 +38,9 @@ func newEventSchedule(period *Period) (eventSchedule, error) {
 	if period == nil {
 		period = &Period{StartDate: DefaultStartDate, Days: DefaultDays}
 	}
-	if period.Days < 30 || period.Days > 365 {
-		return eventSchedule{}, fmt.Errorf("длительность периода должна быть от 30 до 365 дней, получено %d", period.Days)
-	}
-	moscow := time.FixedZone("MSK", 3*60*60)
-	start, err := time.ParseInLocation(time.DateOnly, period.StartDate, moscow)
+	start, err := periodStart(*period)
 	if err != nil {
-		return eventSchedule{}, fmt.Errorf("некорректная дата начала %q, ожидается YYYY-MM-DD: %w", period.StartDate, err)
-	}
-	for _, entity := range recordingEntities {
-		if start.Add(entity.clockSkew).Year() < 0 {
-			return eventSchedule{}, fmt.Errorf("дата начала с учётом смещения часов %s выходит за пределы формата RFC3339", entity.name)
-		}
-	}
-	if start.AddDate(0, 0, period.Days).Year() > 9999 {
-		return eventSchedule{}, fmt.Errorf("конец периода выходит за пределы формата RFC3339")
+		return eventSchedule{}, err
 	}
 
 	cumulative := make([]int, 0, period.Days*24)
@@ -69,6 +57,32 @@ func newEventSchedule(period *Period) (eventSchedule, error) {
 		}
 	}
 	return eventSchedule{start: start, days: period.Days, cumulativeWeights: cumulative}, nil
+}
+
+// ValidatePeriod validates the date and duration before accepting generation work.
+func ValidatePeriod(period Period) error {
+	_, err := periodStart(period)
+	return err
+}
+
+func periodStart(period Period) (time.Time, error) {
+	if period.Days < 30 || period.Days > 365 {
+		return time.Time{}, fmt.Errorf("длительность периода должна быть от 30 до 365 дней, получено %d", period.Days)
+	}
+	moscow := time.FixedZone("MSK", 3*60*60)
+	start, err := time.ParseInLocation(time.DateOnly, period.StartDate, moscow)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("некорректная дата начала %q, ожидается YYYY-MM-DD: %w", period.StartDate, err)
+	}
+	for _, entity := range recordingEntities {
+		if start.Add(entity.clockSkew).Year() < 0 {
+			return time.Time{}, fmt.Errorf("дата начала с учётом смещения часов %s выходит за пределы формата RFC3339", entity.name)
+		}
+	}
+	if start.AddDate(0, 0, period.Days).Year() > 9999 {
+		return time.Time{}, fmt.Errorf("конец периода выходит за пределы формата RFC3339")
+	}
+	return start, nil
 }
 
 func (s eventSchedule) sample(rng *rand.Rand) time.Time {
