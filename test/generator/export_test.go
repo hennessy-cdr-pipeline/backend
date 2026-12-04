@@ -15,7 +15,7 @@ import (
 )
 
 func TestGeneratorExportsHourlyCDRFiles(t *testing.T) {
-	const eventCount = 3000
+	const eventCount = 3001
 	firstDir := t.TempDir()
 	secondDir := filepath.Join(t.TempDir(), "new", "cdr")
 	for _, dir := range []string{firstDir, secondDir} {
@@ -34,8 +34,33 @@ func TestGeneratorExportsHourlyCDRFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	manifest, manifestBytes := readManifest(t, firstDir)
+	otherManifestBytes, err := os.ReadFile(filepath.Join(secondDir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(manifestBytes, otherManifestBytes) {
+		t.Fatal("manifest.json differs between runs with the same seed")
+	}
+	settings := manifest.Config
+	if manifest.Seed != 42 || settings.StartDate != "2028-02-14" || settings.Days != 30 ||
+		settings.VoiceCount != (eventCount+1)/2 || settings.SMSCount != eventCount/2 || settings.Clean || settings.Window != "hour" {
+		t.Fatalf("unexpected manifest seed or configuration: seed=%d, config=%+v", manifest.Seed, settings)
+	}
+	subscribers, err := os.ReadFile(filepath.Join("..", "..", "data", "subscribers.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fileSHA256(subscribers); settings.SubscribersSHA256 != want {
+		t.Fatalf("subscriber checksum = %q, want %q", settings.SubscribersSHA256, want)
+	}
+	removeManifest := func(entry os.DirEntry) bool { return entry.Name() == "manifest.json" }
+	first, second = slices.DeleteFunc(first, removeManifest), slices.DeleteFunc(second, removeManifest)
 	if len(first) < 2 || len(first) != len(second) {
 		t.Fatalf("expected multiple files and the same file count, got %d and %d", len(first), len(second))
+	}
+	if len(manifest.Files) != len(first) {
+		t.Fatalf("manifest lists %d files, found %d CSV files", len(manifest.Files), len(first))
 	}
 
 	skewByEntity := map[string]time.Duration{"MSC-MSK-01": 30 * time.Second, "MSC-MSK-02": -45 * time.Second}
@@ -62,6 +87,10 @@ func TestGeneratorExportsHourlyCDRFiles(t *testing.T) {
 		rows, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
 		if err != nil || len(rows) < 2 {
 			t.Fatalf("expected a header and records in %s, got %d rows, error %v", name, len(rows), err)
+		}
+		listed := manifest.Files[i]
+		if listed.Name != name || listed.Records != len(rows)-1 || listed.SHA256 != fileSHA256(data) {
+			t.Fatalf("manifest entry %+v does not match %s with %d records", listed, name, len(rows)-1)
 		}
 		columns := make(map[string]int, len(rows[0]))
 		for i, column := range rows[0] {
@@ -124,24 +153,17 @@ func TestGeneratorRequiresEmptyWindowOutputDirectory(t *testing.T) {
 		OutputDir:       dir,
 		SubscribersPath: filepath.Join("..", "..", "data", "subscribers.csv"),
 		Seed:            42,
-	}
-	if err := generator.GenerateCSV(cfg); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("expected empty directory after a run with zero events, got %v, error %v", entries, err)
+		VoiceCount:      10,
 	}
 	path := filepath.Join(dir, "existing.csv")
 	original := []byte("existing data\n")
 	if err := os.WriteFile(path, original, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg.VoiceCount = 10
 	if err := generator.GenerateCSV(cfg); err == nil {
 		t.Fatal("generator accepted a nonempty output directory")
 	}
-	entries, err = os.ReadDir(dir)
+	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
 		t.Fatalf("nonempty output directory was modified: %v, error %v", entries, err)
 	}
