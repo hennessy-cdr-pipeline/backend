@@ -65,13 +65,18 @@ func (s *Store) CreateRun(ctx context.Context, seed int64) (int64, error) {
 		if err := tx.QueryRow(ctx, "INSERT INTO cdr_generation_runs (seed) VALUES ($1) RETURNING id", seed).Scan(&runID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "INSERT INTO cdr_run_stages (run_id, stage) VALUES ($1, $2), ($1, $3)", runID, Generation, Mediation)
-		return err
+		return insertRunStages(ctx, tx, runID, Pending, 0)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("создать прогон CDR: %w", err)
 	}
 	return runID, nil
+}
+
+func insertRunStages(ctx context.Context, tx pgx.Tx, runID int64, status Status, attempt int) error {
+	_, err := tx.Exec(ctx, `INSERT INTO cdr_run_stages (run_id, stage, status, attempt)
+        VALUES ($1, $2, $3, $4), ($1, $5, 'pending', 0)`, runID, Generation, status, attempt, Mediation)
+	return err
 }
 
 func (s *Store) StartStage(ctx context.Context, runID int64, stage Stage) (int, error) {

@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package generator.v1;
+
+option go_package = "github.com/hennessy-cdr-pipeline/backend/proto/generator/v1;generatorv1";
+
+service GeneratorService {
+  rpc StartRun(StartRunRequest) returns (StartRunResponse);
+  rpc StopRun(StopRunRequest) returns (StopRunResponse);
+}
+
+message RunConfig {
+  optional int64 seed = 1;
+  int32 voice_count = 2;
+  int32 sms_count = 3;
+  string start_date = 4;
+  optional int32 days = 5;
+  bool clean = 6;
+}
+
+message StartRunRequest {
+  // Stable client-supplied key for retries of the same request.
+  string request_id = 1;
+  RunConfig config = 2;
+}
+
+message StartRunResponse {
+  int64 run_id = 1;
+}
+
+message StopRunRequest {
+  int64 run_id = 1;
+}
+
+// The response acknowledges cancellation. The final status is stored separately.
+message StopRunResponse {}

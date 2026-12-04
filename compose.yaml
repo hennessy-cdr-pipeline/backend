@@ -24,8 +24,9 @@ services:
     environment:
       PGPASSWORD: cdr_local
     volumes:
-      - ./db/init/002-run-stages.sql:/migrations/002-run-stages.sql:ro
-    entrypoint: ["psql", "-h", "postgres", "-U", "cdr", "-d", "cdr", "-v", "ON_ERROR_STOP=1", "-f", "/migrations/002-run-stages.sql"]
+      - ./db/init:/migrations:ro
+    entrypoint: ["psql", "-h", "postgres", "-U", "cdr", "-d", "cdr", "-v", "ON_ERROR_STOP=1"]
+    command: ["-f", "/migrations/002-run-stages.sql", "-f", "/migrations/003-generator-requests.sql"]
 
   generator:
     build: .
