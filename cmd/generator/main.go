@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"iter"
 	"log"
 	"os"
 	"os/signal"
@@ -51,17 +50,16 @@ func main() {
 		cfg.OutputDir = "cdr_reports"
 	}
 	var runID int64
+	var err error
 	if databaseURL := os.Getenv("CDR_DATABASE_URL"); databaseURL != "" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		cfg.Persist = func(records iter.Seq[generator.CDRRecord]) error {
-			var err error
-			runID, err = postgres.SaveRun(ctx, databaseURL, cfg.Seed, records)
-			return err
-		}
+		runID, err = postgres.GenerateRun(ctx, databaseURL, cfg)
+	} else {
+		err = generator.GenerateCSV(cfg)
 	}
 
-	if err := generator.GenerateCSV(cfg); err != nil {
+	if err != nil {
 		log.Fatal(err)
 	}
 	if cfg.OutputDir != "" {

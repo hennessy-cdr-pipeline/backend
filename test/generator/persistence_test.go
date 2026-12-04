@@ -56,7 +56,6 @@ func TestGeneratorPersistsCDRsInPostgres(t *testing.T) {
 	defer conn.Close(context.Background())
 
 	const seed = 42
-	var runID int64
 	cfg := generator.Config{
 		OutputDir:       t.TempDir(),
 		SubscribersPath: filepath.Join("..", "..", "data", "subscribers.csv"),
@@ -64,13 +63,9 @@ func TestGeneratorPersistsCDRsInPostgres(t *testing.T) {
 		VoiceCount:      1600,
 		SMSCount:        1600,
 		Period:          &generator.Period{StartDate: "2026-04-01", Days: 30},
-		Persist: func(records iter.Seq[generator.CDRRecord]) error {
-			var err error
-			runID, err = postgres.SaveRun(ctx, databaseURL, seed, records)
-			return err
-		},
 	}
-	if err := generator.GenerateCSV(cfg); err != nil {
+	runID, err := postgres.GenerateRun(ctx, databaseURL, cfg)
+	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
@@ -126,5 +121,20 @@ func TestGeneratorPersistsCDRsInPostgres(t *testing.T) {
 	}
 	if index != len(rows) || index <= cfg.VoiceCount+cfg.SMSCount {
 		t.Fatalf("expected matching CSV and database row counts including defects, got %d and %d", index, len(rows))
+	}
+	store, err := postgres.Open(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close(context.Background())
+	stages, err := store.GetStages(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stages) != 2 || stages[0].Stage != postgres.Generation || stages[0].Attempt != 1 ||
+		stages[0].Status != postgres.Succeeded || stages[0].RecordsCount != int64(index) ||
+		stages[0].FilesCount != int64(len(manifest.Files)) || stages[1].Stage != postgres.Mediation ||
+		stages[1].Status != postgres.Pending || stages[1].Attempt != 0 {
+		t.Fatalf("unexpected stage statuses: %+v", stages)
 	}
 }

@@ -1,6 +1,7 @@
 package generator
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -19,7 +20,7 @@ func hourlyCDRFilename(entity string, simulatedStart time.Time) string {
 	return entity + "_" + simulatedStart.Format("20060102_15") + "00.csv"
 }
 
-func writeWindowFiles(dir string, windows map[string][]CDRRecord, manifest cdrManifest, persist func(iter.Seq[CDRRecord]) error) (err error) {
+func writeWindowFiles(ctx context.Context, dir string, windows map[string][]CDRRecord, manifest cdrManifest, persist func(iter.Seq[CDRRecord]) error) (err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -52,6 +53,9 @@ func writeWindowFiles(dir string, windows map[string][]CDRRecord, manifest cdrMa
 		}
 	}()
 	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		path := filepath.Join(dir, name)
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
@@ -64,6 +68,9 @@ func writeWindowFiles(dir string, windows map[string][]CDRRecord, manifest cdrMa
 			return err
 		}
 		manifest.Files = append(manifest.Files, manifestFile{Name: name, Records: len(records), SHA256: checksum})
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := writeManifest(dir, manifest); err != nil {
 		return err

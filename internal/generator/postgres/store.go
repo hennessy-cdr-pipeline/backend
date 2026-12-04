@@ -2,30 +2,72 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"iter"
+	"time"
 
 	"github.com/hennessy-cdr-pipeline/backend/internal/generator"
 	"github.com/jackc/pgx/v5"
 )
 
-// SaveRun stores a generation run and its physical CDR rows in one transaction.
-func SaveRun(ctx context.Context, databaseURL string, seed int64, records iter.Seq[generator.CDRRecord]) (int64, error) {
-	conn, err := pgx.Connect(ctx, databaseURL)
+// GenerateRun tracks a CLI generation run and saves its CSV records in PostgreSQL.
+func GenerateRun(ctx context.Context, databaseURL string, cfg generator.Config) (int64, error) {
+	s, err := Open(ctx, databaseURL)
 	if err != nil {
-		return 0, fmt.Errorf("подключиться к PostgreSQL: %w", err)
+		return 0, err
 	}
-	defer conn.Close(context.Background())
+	defer s.Close(context.Background())
 
-	var runID int64
-	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, "INSERT INTO cdr_generation_runs (seed) VALUES ($1) RETURNING id", seed).Scan(&runID); err != nil {
-			return fmt.Errorf("создать прогон CDR: %w", err)
+	runID, err := s.CreateRun(ctx, cfg.Seed)
+	if err != nil {
+		return 0, err
+	}
+	attempt, err := s.StartStage(ctx, runID, Generation)
+	if err != nil {
+		return runID, fmt.Errorf("запустить прогон %d: %w", runID, err)
+	}
+	persisted := false
+	cfg.Persist = func(records iter.Seq[generator.CDRRecord]) error {
+		err := s.saveRecords(ctx, runID, attempt, records)
+		persisted = err == nil
+		return err
+	}
+	if err := generator.GenerateCSVContext(ctx, cfg); err != nil {
+		if !persisted {
+			result := StageResult{Status: Failed, LastError: err.Error()}
+			if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+				result.Status = Canceled
+			}
+			err = errors.Join(err, saveFailedGeneration(databaseURL, runID, attempt, result))
 		}
+		return runID, fmt.Errorf("прогон %d: %w", runID, err)
+	}
+	return runID, nil
+}
+
+func saveFailedGeneration(databaseURL string, runID int64, attempt int, result StageResult) error {
+	// Cancellation can interrupt the original connection during COPY.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s, err := Open(ctx, databaseURL)
+	if err == nil {
+		defer s.Close(ctx)
+		err = s.FinishStage(ctx, runID, Generation, attempt, result)
+	}
+	if err != nil {
+		return fmt.Errorf("сохранить статус прогона: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) saveRecords(ctx context.Context, runID int64, attempt int, records iter.Seq[generator.CDRRecord]) error {
+	err := pgx.BeginFunc(ctx, s.conn, func(tx pgx.Tx) error {
 		next, stop := iter.Pull(records)
 		defer stop()
-		var rowNumber int64
-		_, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_generated_records"}, []string{
+		var rowNumber, filesCount int64
+		var previousFile string
+		count, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_generated_records"}, []string{
 			"run_id", "row_number", "record_id", "record_type", "served_imsi", "served_msisdn",
 			"calling_number", "called_number", "start_time", "duration_sec", "cause_for_term",
 			"mcc", "mnc", "lac", "cell_id", "recording_entity", "charging_id", "sequence_number",
@@ -36,6 +78,10 @@ func SaveRun(ctx context.Context, databaseURL string, seed int64, records iter.S
 				return nil, nil
 			}
 			rowNumber++
+			if r.SourceFile != previousFile {
+				filesCount++
+				previousFile = r.SourceFile
+			}
 			return []any{
 				runID, rowNumber, r.RecordID, r.RecordType, r.ServedIMSI, r.ServedMSISDN,
 				r.CallingNumber, r.CalledNumber, r.StartTime, r.DurationSec, r.CauseForTerm,
@@ -43,10 +89,15 @@ func SaveRun(ctx context.Context, databaseURL string, seed int64, records iter.S
 				r.PartialType, r.IngestTime, r.SourceFile, r.RoamingFlag, r.PartnerPLMN,
 			}, nil
 		}))
-		return err
+		if err != nil {
+			return err
+		}
+		return finishStage(ctx, tx, runID, Generation, attempt, StageResult{
+			Status: Succeeded, RecordsCount: count, FilesCount: filesCount,
+		})
 	})
 	if err != nil {
-		return 0, fmt.Errorf("сохранить прогон в PostgreSQL: %w", err)
+		return fmt.Errorf("сохранить прогон в PostgreSQL: %w", err)
 	}
-	return runID, nil
+	return nil
 }

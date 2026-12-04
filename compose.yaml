@@ -16,11 +16,22 @@ services:
       timeout: 3s
       retries: 30
 
-  generator:
-    build: .
+  migrate:
+    image: postgres:19.0
     depends_on:
       postgres:
         condition: service_healthy
+    environment:
+      PGPASSWORD: cdr_local
+    volumes:
+      - ./db/init/002-run-stages.sql:/migrations/002-run-stages.sql:ro
+    entrypoint: ["psql", "-h", "postgres", "-U", "cdr", "-d", "cdr", "-v", "ON_ERROR_STOP=1", "-f", "/migrations/002-run-stages.sql"]
+
+  generator:
+    build: .
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     environment:
       CDR_DATABASE_URL: postgres://cdr:cdr_local@postgres:5432/cdr?sslmode=disable&connect_timeout=5
     volumes:
