@@ -1,0 +1,3 @@
+data/subscribers.csv text eol=lf
+reference/*/*.csv text eol=lf
+reference/*/manifest.json text eol=lf
