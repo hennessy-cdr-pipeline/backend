@@ -11,15 +11,17 @@ import (
 )
 
 func TestReferenceDatasets(t *testing.T) {
-	replay := t.TempDir()
-	cmd := exec.Command("go", "run", "./cmd/reference-generator", "-out-dir", replay)
-	cmd.Dir = filepath.Join("..", "..")
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("reference generation failed: %v\n%s", err, output)
+	reference, replay := t.TempDir(), t.TempDir()
+	for _, dir := range []string{reference, replay} {
+		cmd := exec.Command("go", "run", "./cmd/reference-generator", "-out-dir", dir)
+		cmd.Dir = filepath.Join("..", "..")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("reference generation failed: %v\n%s", err, output)
+		}
 	}
 	for _, name := range []string{"clean", "dirty"} {
 		t.Run(name, func(t *testing.T) {
-			verifyReferenceDataset(t, filepath.Join(cmd.Dir, "reference", name), filepath.Join(replay, name), name == "clean")
+			verifyReferenceDataset(t, filepath.Join(reference, name), filepath.Join(replay, name), name == "clean")
 		})
 	}
 }

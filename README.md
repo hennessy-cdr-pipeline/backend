@@ -47,6 +47,28 @@ go run ./cmd/generator -count 100 -seed 42 -out-dir replay
 
 При запуске с нулевым числом событий создаётся только `manifest.json` с пустым массивом `files`. Манифест доступен в режиме выгрузки в каталог.
 
+## Генерация с локальной PostgreSQL
+
+Из каталога `backend` запустите один прогон через Docker Compose:
+
+```bash
+docker compose run --build --rm generator -count 3000 -days 30 -out-dir /output/run-01
+```
+
+Compose запускает PostgreSQL 19.0 и ждёт её готовности. На хосте CSV и манифест появятся в `cdr_output/run-01`. Для следующего прогона укажите новый каталог, например `/output/run-02`.
+
+Запись в `cdr_generation_runs` и все строки её CDR в `cdr_generated_records` сохраняются одной транзакцией. `row_number` задаёт порядок строк по имени CSV и позиции внутри файла. Дубли с одинаковым `record_id` и части звонков сохраняются как отдельные строки. При ошибке сохранения генератор убирает CSV и манифест незавершённого прогона.
+
+Генератор печатает идентификатор прогона после успешного сохранения. Число строк можно посмотреть командой:
+
+```bash
+docker compose exec postgres psql -U cdr -d cdr -c "SELECT r.id, r.seed, count(c.row_number) AS records FROM cdr_generation_runs r LEFT JOIN cdr_generated_records c ON c.run_id = r.id GROUP BY r.id ORDER BY r.id;"
+```
+
+Для запуска с хоста переменная `CDR_DATABASE_URL` включает сохранение в БД в режиме `-out-dir`. Compose публикует PostgreSQL на `127.0.0.1:5432`. Если порт занят, задайте `CDR_POSTGRES_PORT` перед запуском Compose. При пустой `CDR_DATABASE_URL` генератор создаёт файлы без подключения к БД.
+
+Интеграционный тест сверяет все поля CDR в PostgreSQL с CSV. Запустите `docker compose up -d --wait postgres`, задайте `CDR_TEST_DATABASE_URL` со значением `postgres://cdr:cdr_local@127.0.0.1:5432/cdr?sslmode=disable` и выполните `go test ./test/generator -run TestGeneratorPersistsCDRsInPostgres -count=1`.
+
 ## Эталонные наборы
 
 Из каталога `backend` выполните одну команду:

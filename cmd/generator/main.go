@@ -1,11 +1,17 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
+	"iter"
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/hennessy-cdr-pipeline/backend/internal/generator"
+	"github.com/hennessy-cdr-pipeline/backend/internal/generator/postgres"
 )
 
 const defaultCount = 10
@@ -44,6 +50,16 @@ func main() {
 	if cfg.OutputDir == "" && cfg.OutputPath == "" {
 		cfg.OutputDir = "cdr_reports"
 	}
+	var runID int64
+	if databaseURL := os.Getenv("CDR_DATABASE_URL"); databaseURL != "" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		cfg.Persist = func(records iter.Seq[generator.CDRRecord]) error {
+			var err error
+			runID, err = postgres.SaveRun(ctx, databaseURL, cfg.Seed, records)
+			return err
+		}
+	}
 
 	if err := generator.GenerateCSV(cfg); err != nil {
 		log.Fatal(err)
@@ -52,5 +68,8 @@ func main() {
 		fmt.Printf("Смоделировано событий: %d. Каталог CDR: %s\n", cfg.VoiceCount+cfg.SMSCount, cfg.OutputDir)
 	} else {
 		fmt.Printf("Смоделировано событий: %d. CSV-файл: %s\n", cfg.VoiceCount+cfg.SMSCount, cfg.OutputPath)
+	}
+	if runID != 0 {
+		fmt.Printf("Прогон PostgreSQL: %d\n", runID)
 	}
 }
