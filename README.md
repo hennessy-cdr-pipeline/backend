@@ -57,7 +57,7 @@ docker compose run --build --rm generator -count 3000 -days 30 -out-dir /output/
 
 Compose запускает PostgreSQL 19.0 и ждёт её готовности. На хосте CSV и манифест появятся в `cdr_output/run-01`. Для следующего прогона укажите новый каталог, например `/output/run-02`.
 
-Запись в `cdr_generation_runs` и все строки её CDR в `cdr_generated_records` сохраняются одной транзакцией. `row_number` задаёт порядок строк по имени CSV и позиции внутри файла. Дубли с одинаковым `record_id` и части звонков сохраняются как отдельные строки. При ошибке сохранения генератор убирает CSV и манифест незавершённого прогона.
+Запись в `cdr_generation_runs` создаётся до начала генерации. Таблица `cdr_run_stages` хранит отдельную строку на каждый `(run_id, stage)` с попыткой, счётчиками, последней ошибкой и временем обновления. Генерация переходит в `running`, медиация остаётся в `pending`. Запись CDR и переход генерации в `succeeded` происходят одной транзакцией. При ошибке генерация получает `failed`, а при отмене — `canceled`. `row_number` сохраняет порядок строк по имени CSV и позиции внутри файла. Дубли и части звонков сохраняются отдельными строками. При ошибке сохранения генератор убирает файлы незавершённого прогона.
 
 Генератор печатает идентификатор прогона после успешного сохранения. Число строк можно посмотреть командой:
 
@@ -67,7 +67,9 @@ docker compose exec postgres psql -U cdr -d cdr -c "SELECT r.id, r.seed, count(c
 
 Для запуска с хоста переменная `CDR_DATABASE_URL` включает сохранение в БД в режиме `-out-dir`. Compose публикует PostgreSQL на `127.0.0.1:5432`. Если порт занят, задайте `CDR_POSTGRES_PORT` перед запуском Compose. При пустой `CDR_DATABASE_URL` генератор создаёт файлы без подключения к БД.
 
-Интеграционный тест сверяет все поля CDR в PostgreSQL с CSV. Запустите `docker compose up -d --wait postgres`, задайте `CDR_TEST_DATABASE_URL` со значением `postgres://cdr:cdr_local@127.0.0.1:5432/cdr?sslmode=disable` и выполните `go test ./test/generator -run TestGeneratorPersistsCDRsInPostgres -count=1`.
+Compose применяет миграцию перед запуском генератора. Она дополняет статусы прежних прогонов и подходит для существующего тома PostgreSQL. При запуске и тестировании с хоста примените её командой `docker compose run --rm migrate`.
+
+Интеграционные тесты сверяют CDR с файлами и проверяют статусы обоих этапов. После миграции задайте `CDR_TEST_DATABASE_URL` со значением `postgres://cdr:cdr_local@127.0.0.1:5432/cdr?sslmode=disable` и выполните `go test ./test/generator -run 'TestGenerator(PersistsCDRs|RunStages)InPostgres' -count=1`.
 
 ## Эталонные наборы
 

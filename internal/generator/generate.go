@@ -1,6 +1,7 @@
 package generator
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -31,6 +32,14 @@ type Config struct {
 
 // GenerateCSV writes the configured voice and SMS streams to CSV.
 func GenerateCSV(cfg Config) error {
+	return GenerateCSVContext(context.Background(), cfg)
+}
+
+// GenerateCSVContext honors cancellation during simulation and directory export.
+func GenerateCSVContext(ctx context.Context, cfg Config) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if (cfg.OutputDir == "") == (cfg.OutputPath == "") {
 		return errors.New("укажите ровно один путь вывода: каталог или CSV-файл")
 	}
@@ -57,9 +66,11 @@ func GenerateCSV(cfg Config) error {
 
 	if cfg.OutputDir != "" {
 		windows := make(map[string][]CDRRecord)
-		generateStreams(cfg, subscribers, schedule, func(record CDRRecord) {
+		if err := generateStreams(ctx, cfg, subscribers, schedule, func(record CDRRecord) {
 			windows[record.SourceFile] = append(windows[record.SourceFile], record)
-		})
+		}); err != nil {
+			return err
+		}
 		manifest := cdrManifest{
 			Seed: cfg.Seed,
 			Config: manifestConfig{
@@ -72,15 +83,17 @@ func GenerateCSV(cfg Config) error {
 				SubscribersSHA256: subscribersSHA256,
 			},
 		}
-		return writeWindowFiles(cfg.OutputDir, windows, manifest, cfg.Persist)
+		return writeWindowFiles(ctx, cfg.OutputDir, windows, manifest, cfg.Persist)
 	}
 
 	var records []CDRRecord
 	name := filepath.Base(cfg.OutputPath)
-	generateStreams(cfg, subscribers, schedule, func(record CDRRecord) {
+	if err := generateStreams(ctx, cfg, subscribers, schedule, func(record CDRRecord) {
 		record.SourceFile = name
 		records = append(records, record)
-	})
+	}); err != nil {
+		return err
+	}
 	f, err := os.Create(cfg.OutputPath)
 	if err != nil {
 		return err
@@ -89,7 +102,7 @@ func GenerateCSV(cfg Config) error {
 	return err
 }
 
-func generateStreams(cfg Config, subscribers []subscriber, schedule eventSchedule, emit func(CDRRecord)) {
+func generateStreams(ctx context.Context, cfg Config, subscribers []subscriber, schedule eventSchedule, emit func(CDRRecord)) error {
 	seeds := rand.New(rand.NewSource(cfg.Seed))
 	voiceWeights, smsWeights := cumulativeSubscriberWeights(subscribers)
 	streams := [...]struct {
@@ -112,6 +125,9 @@ func generateStreams(cfg Config, subscribers []subscriber, schedule eventSchedul
 		rng := rand.New(rand.NewSource(stream.seed))
 		totalWeight := stream.cumulativeWeights[len(subscribers)-1]
 		for i := 0; i < stream.count; i++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			sequence++
 			typ := stream.types[rng.Intn(len(stream.types))]
 			// Each subscriber owns an interval whose size is their weight in this stream.
@@ -121,6 +137,7 @@ func generateStreams(cfg Config, subscribers []subscriber, schedule eventSchedul
 			output.writeEvent(record, start, stream.count-i)
 		}
 	}
+	return ctx.Err()
 }
 
 type subscriber struct {
