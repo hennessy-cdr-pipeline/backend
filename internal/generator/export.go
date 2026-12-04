@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ func hourlyCDRFilename(entity string, simulatedStart time.Time) string {
 	return entity + "_" + simulatedStart.Format("20060102_15") + "00.csv"
 }
 
-func writeWindowFiles(dir string, windows map[string][]CDRRecord, manifest cdrManifest) (err error) {
+func writeWindowFiles(dir string, windows map[string][]CDRRecord, manifest cdrManifest, persist func(iter.Seq[CDRRecord]) error) (err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -42,7 +43,7 @@ func writeWindowFiles(dir string, windows map[string][]CDRRecord, manifest cdrMa
 
 	names := slices.Sorted(maps.Keys(windows))
 	manifest.Files = make([]manifestFile, 0, len(names))
-	created := make([]string, 0, len(names))
+	created := make([]string, 0, len(names)+1)
 	defer func() {
 		if err != nil {
 			for _, path := range created {
@@ -64,7 +65,22 @@ func writeWindowFiles(dir string, windows map[string][]CDRRecord, manifest cdrMa
 		}
 		manifest.Files = append(manifest.Files, manifestFile{Name: name, Records: len(records), SHA256: checksum})
 	}
-	return writeManifest(dir, manifest)
+	if err := writeManifest(dir, manifest); err != nil {
+		return err
+	}
+	created = append(created, filepath.Join(dir, "manifest.json"))
+	if persist != nil {
+		return persist(func(yield func(CDRRecord) bool) {
+			for _, name := range names {
+				for _, record := range windows[name] {
+					if !yield(record) {
+						return
+					}
+				}
+			}
+		})
+	}
+	return nil
 }
 
 func writeSortedCSV(f *os.File, records []CDRRecord) (checksum string, err error) {

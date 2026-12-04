@@ -1,0 +1,8 @@
+.git
+.idea
+.vscode
+docs
+reference
+cdr_output
+cdr_reports
+.env

@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:19.0
+    environment:
+      POSTGRES_DB: cdr
+      POSTGRES_USER: cdr
+      POSTGRES_PASSWORD: cdr_local
+    ports:
+      - "127.0.0.1:${CDR_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  generator:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      CDR_DATABASE_URL: postgres://cdr:cdr_local@postgres:5432/cdr?sslmode=disable&connect_timeout=5
+    volumes:
+      - ./cdr_output:/output
+    command: ["-out-dir", "/output/run-01"]
+
+volumes:
+  postgres_data:

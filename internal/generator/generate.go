@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"math"
 	"math/rand"
 	"os"
@@ -25,12 +26,16 @@ type Config struct {
 	SMSCount        int
 	Period          *Period
 	Clean           bool
+	Persist         func(iter.Seq[CDRRecord]) error // Optional persistence for directory exports.
 }
 
 // GenerateCSV writes the configured voice and SMS streams to CSV.
 func GenerateCSV(cfg Config) error {
 	if (cfg.OutputDir == "") == (cfg.OutputPath == "") {
 		return errors.New("укажите ровно один путь вывода: каталог или CSV-файл")
+	}
+	if cfg.Persist != nil && cfg.OutputDir == "" {
+		return errors.New("для сохранения в БД укажите каталог выгрузки CDR")
 	}
 	if cfg.VoiceCount < 0 || cfg.SMSCount < 0 {
 		return errors.New("количество записей не может быть отрицательным")
@@ -67,7 +72,7 @@ func GenerateCSV(cfg Config) error {
 				SubscribersSHA256: subscribersSHA256,
 			},
 		}
-		return writeWindowFiles(cfg.OutputDir, windows, manifest)
+		return writeWindowFiles(cfg.OutputDir, windows, manifest, cfg.Persist)
 	}
 
 	var records []CDRRecord
