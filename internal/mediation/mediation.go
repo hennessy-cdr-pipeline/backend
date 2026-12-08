@@ -40,6 +40,15 @@ type Result struct {
 	SkippedDuplicate bool   `json:"skipped_duplicate_file"`
 }
 
+type ingestionEntry struct {
+	File       string    `json:"file"`
+	Checksum   string    `json:"checksum"`
+	Time       time.Time `json:"time"`
+	Accepted   int       `json:"accepted"`
+	Rejected   int       `json:"rejected"`
+	Duplicates int       `json:"duplicates"`
+}
+
 // ProcessFile parses a CDR CSV file. Invalid rows are written to a sibling
 // rejected CSV with a reason; valid rows are normalized and written separately.
 // Subscriber directory columns are msisdn and imsi.
@@ -252,14 +261,7 @@ func appendJournal(dir string, result Result) error {
 	if err != nil {
 		return err
 	}
-	entry := struct {
-		File       string    `json:"file"`
-		Checksum   string    `json:"checksum"`
-		Time       time.Time `json:"time"`
-		Accepted   int       `json:"accepted"`
-		Rejected   int       `json:"rejected"`
-		Duplicates int       `json:"duplicates"`
-	}{result.File, result.Checksum, time.Now().UTC(), result.Accepted, result.Rejected, result.Duplicates}
+	entry := ingestionEntry{result.File, result.Checksum, time.Now().UTC(), result.Accepted, result.Rejected, result.Duplicates}
 	err = json.NewEncoder(f).Encode(entry)
 	return errors.Join(err, f.Close())
 }
