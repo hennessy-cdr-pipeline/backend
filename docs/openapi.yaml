@@ -1,0 +1,1024 @@
+
+openapi: 3.0.3
+
+info:
+  title: Telecom Processing API
+  version: 1.0.0
+  description: |
+    API управления генерацией и обработкой CDR,
+    получения агрегированных UDR и информации об абонентах.
+
+servers:
+  - url: /
+
+tags:
+  - name: Runs
+    description: Управление запусками
+  - name: UDR
+    description: Агрегированные данные об использовании услуг
+  - name: Subscribers
+    description: Справочник абонентов
+  - name: Health
+    description: Состояние сервиса
+
+paths:
+  /api/v1/runs:
+    post:
+      tags: [Runs]
+      operationId: createRun
+      summary: Создать и запустить генерацию
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRunRequest'
+            example:
+              request_id: demo-2026-12-10-01
+              config:
+                seed: 42
+                voice_count: 1600
+                sms_count: 1600
+                start_date: '2026-04-01'
+                days: 30
+                clean: false
+      responses:
+        '202':
+          description: Запуск принят в обработку
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunActionResponse'
+              example:
+                run_id: 17
+                status: running
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      tags: [Runs]
+      operationId: listRuns
+      summary: Получить список запусков
+      responses:
+        '200':
+          description: Список запусков
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/runs/{run_id}:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+
+    get:
+      tags: [Runs]
+      operationId: getRun
+      summary: Получить информацию о запуске
+      responses:
+        '200':
+          description: Информация о запуске и его этапах
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunDetails'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/runs/{run_id}/manifest:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+
+    get:
+      tags: [Runs]
+      operationId: getRunManifest
+      summary: Получить манифест генерации
+      responses:
+        '200':
+          description: Манифест с конфигурацией и списком файлов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Manifest'
+              example:
+                seed: 42
+                config:
+                  start_date: '2026-01-01'
+                  days: 365
+                  voice_count: 50
+                  sms_count: 50
+                  clean: false
+                  window: hour
+                  subscribers_sha256: '4a9db72a269e7caf52b8d39106e0af5b1f8c3f8064411a018dae95738fd64efa'
+                files:
+                  - name: MSC-MSK-01_20260111_1500.csv
+                    records: 1
+                    sha256: '14a43536421927de28ce395373bac0fa0b9b48078b81378901fc56c234ebb6f4'
+                  - name: MSC-MSK-01_20260115_1100.csv
+                    records: 1
+                    sha256: '1ac9761f192369d11310ed344f82fb9695cc48514013dd52bbedd2f93d7ad7d4'
+                  - name: MSC-MSK-01_20260123_1900.csv
+                    records: 1
+                    sha256: '8ea76e56f6e4b3d6f4c3a15ed3f946ff64c1ffaa4bf482da5c661ea638b125bc'
+                  - name: MSC-MSK-01_20260127_1500.csv
+                    records: 1
+                    sha256: '03cc4e113039da86f26c6a3009d8d88dce7f95cd0293b9aa4a4c16a6525082c0'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Манифест ещё не сформирован
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/runs/{run_id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+
+    post:
+      tags: [Runs]
+      operationId: cancelRun
+      summary: Отменить запуск
+      responses:
+        '202':
+          description: Запрос на отмену принят
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunReference'
+              example:
+                run_id: 17
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/runs/{run_id}/retry:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+
+    post:
+      tags: [Runs]
+      operationId: retryRunStage
+      summary: Повторить выполнение этапа запуска
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetryRequest'
+            example:
+              stage: generation
+      responses:
+        '202':
+          description: Повторное выполнение принято
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetryResponse'
+              example:
+                run_id: 17
+                stage: generation
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/udr:
+    get:
+      tags: [UDR]
+      operationId: listUdr
+      summary: Получить UDR по всем абонентам за месяц
+      description: |
+        Возвращает агрегированные данные по каждому абоненту.
+        Источник данных — исключительно база данных.
+      parameters:
+        - name: month
+          in: query
+          required: true
+          description: Отчётный месяц в формате YYYY-MM
+          schema:
+            $ref: '#/components/schemas/Month'
+          example: '2026-09'
+        - $ref: '#/components/parameters/ServiceType'
+        - $ref: '#/components/parameters/Direction'
+        - $ref: '#/components/parameters/Roaming'
+      responses:
+        '200':
+          description: UDR абонентов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UdrList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/udr/{msisdn}:
+    parameters:
+      - $ref: '#/components/parameters/Msisdn'
+
+    get:
+      tags: [UDR]
+      operationId: getSubscriberUdr
+      summary: Получить UDR абонента
+      description: |
+        Поддерживает три режима получения UDR:
+        - за указанный месяц (month);
+        - за произвольный период (from и to);
+        - за всё время, если период не указан.
+
+        Параметр month нельзя совмещать с from и to.
+        Начало периода включительно, конец — исключительно.
+
+        Агрегация производится по услуге, направлению и роумингу.
+        Учитываются количество событий, длительность и неуспешные
+        попытки вызовов.
+
+        Аудит-поля заполняются согласно правилам обработки UDR.
+        Источник данных — исключительно база данных.
+      parameters:
+        - name: month
+          in: query
+          schema:
+            $ref: '#/components/schemas/Month'
+          example: '2026-09'
+        - name: from
+          in: query
+          description: Начало периода включительно
+          schema:
+            type: string
+            format: date-time
+          example: '2026-09-01T00:00:00Z'
+        - name: to
+          in: query
+          description: Конец периода исключительно
+          schema:
+            type: string
+            format: date-time
+          example: '2026-10-01T00:00:00Z'
+        - $ref: '#/components/parameters/ServiceType'
+        - $ref: '#/components/parameters/Direction'
+        - $ref: '#/components/parameters/Roaming'
+      responses:
+        '200':
+          description: Агрегированные данные абонента
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Udr'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/subscribers:
+    get:
+      tags: [Subscribers]
+      operationId: listSubscribers
+      summary: Получить список абонентов
+      responses:
+        '200':
+          description: Список абонентов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriberList'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/subscribers/{msisdn}:
+    parameters:
+      - $ref: '#/components/parameters/Msisdn'
+
+    get:
+      tags: [Subscribers]
+      operationId: getSubscriber
+      summary: Получить информацию об абоненте
+      responses:
+        '200':
+          description: Информация об абоненте
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscriber'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /health:
+    get:
+      tags: [Health]
+      operationId: healthCheck
+      summary: Проверить состояние сервиса
+      responses:
+        '200':
+          description: Сервис работает
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+        '503':
+          description: Сервис недоступен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: unavailable
+
+components:
+  parameters:
+    RunId:
+      name: run_id
+      in: path
+      required: true
+      description: Идентификатор запуска
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 17
+
+    Msisdn:
+      name: msisdn
+      in: path
+      required: true
+      description: Номер абонента без символа +
+      schema:
+        $ref: '#/components/schemas/Msisdn'
+      example: '79161234567'
+
+    ServiceType:
+      name: type
+      in: query
+      description: Фильтр по типу услуги
+      schema:
+        type: string
+        enum:
+          - voice
+          - sms
+
+    Direction:
+      name: direction
+      in: query
+      description: Фильтр по направлению события
+      schema:
+        type: string
+        enum:
+          - incoming
+          - outgoing
+
+    Roaming:
+      name: roaming
+      in: query
+      description: |
+        true — только роуминговые события.
+        false — только нероумиговые события.
+        Если параметр отсутствует, учитываются все события.
+      schema:
+        type: boolean
+
+  schemas:
+    RunStatus:
+      type: string
+      enum:
+        - pending
+        - running
+        - succeeded
+        - canceled
+        - failed
+
+    StageName:
+      type: string
+      enum:
+        - generation
+        - mediation
+
+    RunConfig:
+      type: object
+      required:
+        - voice_count
+        - sms_count
+        - start_date
+      properties:
+        seed:
+          type: integer
+          format: int64
+          description: Seed генератора
+          example: 42
+        voice_count:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 1600
+        sms_count:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 1600
+        start_date:
+          type: string
+          format: date
+          example: '2026-04-01'
+        days:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 30
+        clean:
+          type: boolean
+          default: false
+
+    CreateRunRequest:
+      type: object
+      required:
+        - config
+      properties:
+        request_id:
+          type: string
+          nullable: true
+          example: demo-2026-12-10-01
+        config:
+          $ref: '#/components/schemas/RunConfig'
+
+    RunReference:
+      type: object
+      required:
+        - run_id
+      properties:
+        run_id:
+          type: integer
+          format: int64
+          example: 17
+
+    RunActionResponse:
+      allOf:
+        - $ref: '#/components/schemas/RunReference'
+        - type: object
+          required:
+            - status
+          properties:
+            status:
+              $ref: '#/components/schemas/RunStatus'
+
+    Stage:
+      type: object
+      required:
+        - stage
+        - status
+        - attempt
+        - records_count
+        - files_count
+        - last_error
+        - updated_at
+      properties:
+        stage:
+          $ref: '#/components/schemas/StageName'
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        attempt:
+          type: integer
+          minimum: 0
+          description: Количество попыток выполнения этапа
+          example: 1
+        records_count:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 3307
+        files_count:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 412
+        last_error:
+          type: string
+          nullable: true
+          example: null
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-12-10T09:00:41Z'
+
+    RunSummary:
+      type: object
+      required:
+        - run_id
+        - request_id
+        - seed
+        - created_at
+        - stages
+      properties:
+        run_id:
+          type: integer
+          format: int64
+          example: 17
+        request_id:
+          type: string
+          nullable: true
+          example: demo-2026-12-10-01
+        seed:
+          type: integer
+          format: int64
+          example: 42
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-10T09:00:00Z'
+        stages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Stage'
+      example:
+        run_id: 17
+        request_id: demo-2026-12-10-01
+        seed: 42
+        created_at: '2026-12-10T09:00:00Z'
+        stages:
+          - stage: generation
+            status: succeeded
+            attempt: 1
+            records_count: 3307
+            files_count: 412
+            last_error: null
+            updated_at: '2026-12-10T09:00:41Z'
+          - stage: mediation
+            status: pending
+            attempt: 0
+            records_count: 0
+            files_count: 0
+            last_error: null
+            updated_at: '2026-12-10T09:00:00Z'
+
+    RunDetails:
+      allOf:
+        - $ref: '#/components/schemas/RunSummary'
+        - type: object
+          required:
+            - config
+          properties:
+            config:
+              $ref: '#/components/schemas/RunConfig'
+      example:
+        run_id: 17
+        request_id: demo-2026-12-10-01
+        seed: 42
+        config:
+          seed: 42
+          voice_count: 1600
+          sms_count: 1600
+          start_date: '2026-04-01'
+          days: 30
+          clean: false
+        created_at: '2026-12-10T09:00:00Z'
+        stages:
+          - stage: generation
+            status: succeeded
+            attempt: 1
+            records_count: 3307
+            files_count: 412
+            last_error: null
+            updated_at: '2026-12-10T09:00:41Z'
+          - stage: mediation
+            status: pending
+            attempt: 0
+            records_count: 0
+            files_count: 0
+            last_error: null
+            updated_at: '2026-12-10T09:00:00Z'
+
+    RunList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RunSummary'
+
+    RetryRequest:
+      type: object
+      required:
+        - stage
+      properties:
+        stage:
+          $ref: '#/components/schemas/StageName'
+
+    RetryResponse:
+      allOf:
+        - $ref: '#/components/schemas/RunReference'
+        - $ref: '#/components/schemas/RetryRequest'
+
+    Sha256:
+      type: string
+      pattern: '^[a-fA-F0-9]{64}$'
+      description: SHA-256 в шестнадцатеричном представлении
+
+    ManifestConfig:
+      type: object
+      required:
+        - start_date
+        - days
+        - voice_count
+        - sms_count
+        - clean
+        - window
+        - subscribers_sha256
+      properties:
+        start_date:
+          type: string
+          format: date
+          example: '2026-01-01'
+        days:
+          type: integer
+          format: int32
+          minimum: 1
+          example: 365
+        voice_count:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 50
+        sms_count:
+          type: integer
+          format: int32
+          minimum: 0
+          example: 50
+        clean:
+          type: boolean
+          example: false
+        window:
+          type: string
+          description: Окно группировки записей по файлам
+          example: hour
+        subscribers_sha256:
+          $ref: '#/components/schemas/Sha256'
+
+    ManifestFile:
+      type: object
+      required:
+        - name
+        - records
+        - sha256
+      properties:
+        name:
+          type: string
+          example: MSC-MSK-01_20260111_1500.csv
+        records:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 1
+        sha256:
+          $ref: '#/components/schemas/Sha256'
+
+    Manifest:
+      type: object
+      required:
+        - seed
+        - config
+        - files
+      properties:
+        seed:
+          type: integer
+          format: int64
+          example: 42
+        config:
+          $ref: '#/components/schemas/ManifestConfig'
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManifestFile'
+
+    Month:
+      type: string
+      pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'
+      example: '2026-09'
+
+    Msisdn:
+      type: string
+      pattern: '^[0-9]{1,15}$'
+      example: '79161234567'
+
+    Mcc:
+      type: string
+      pattern: '^[0-9]{3}$'
+      example: '250'
+
+    Mnc:
+      type: string
+      pattern: '^[0-9]{2,3}$'
+      example: '01'
+
+    Plmn:
+      type: object
+      required:
+        - mcc
+        - mnc
+      properties:
+        mcc:
+          $ref: '#/components/schemas/Mcc'
+        mnc:
+          $ref: '#/components/schemas/Mnc'
+
+    Period:
+      type: object
+      required:
+        - from
+        - to
+      properties:
+        from:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-09-01T00:00:00Z'
+        to:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-10-01T00:00:00Z'
+
+    Counter:
+      type: integer
+      format: int64
+      minimum: 0
+
+    VoiceDirectionStats:
+      type: object
+      required:
+        - events
+        - duration_sec
+      properties:
+        events:
+          $ref: '#/components/schemas/Counter'
+        duration_sec:
+          $ref: '#/components/schemas/Counter'
+
+    VoiceStats:
+      type: object
+      required:
+        - incoming
+        - outgoing
+        - failed_attempts
+      properties:
+        incoming:
+          $ref: '#/components/schemas/VoiceDirectionStats'
+        outgoing:
+          $ref: '#/components/schemas/VoiceDirectionStats'
+        failed_attempts:
+          $ref: '#/components/schemas/Counter'
+
+    SmsStats:
+      type: object
+      required:
+        - incoming
+        - outgoing
+      properties:
+        incoming:
+          $ref: '#/components/schemas/Counter'
+        outgoing:
+          $ref: '#/components/schemas/Counter'
+
+    RoamingStats:
+      type: object
+      required:
+        - events
+        - duration_sec
+        - partner_plmns
+      properties:
+        events:
+          $ref: '#/components/schemas/Counter'
+        duration_sec:
+          $ref: '#/components/schemas/Counter'
+        partner_plmns:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            pattern: '^[0-9]{3}-[0-9]{2,3}$'
+          example:
+            - '262-01'
+
+    Udr:
+      type: object
+      required:
+        - msisdn
+        - period
+        - home_plmn
+        - voice
+        - sms
+        - roaming
+        - source_record_count
+        - duplicates_skipped
+        - partial_records_merged
+        - late_records_included
+      properties:
+        msisdn:
+          $ref: '#/components/schemas/Msisdn'
+        period:
+          $ref: '#/components/schemas/Period'
+        home_plmn:
+          $ref: '#/components/schemas/Plmn'
+        voice:
+          $ref: '#/components/schemas/VoiceStats'
+        sms:
+          $ref: '#/components/schemas/SmsStats'
+        roaming:
+          $ref: '#/components/schemas/RoamingStats'
+        source_record_count:
+          allOf:
+            - $ref: '#/components/schemas/Counter'
+          description: Количество исходных записей
+        duplicates_skipped:
+          allOf:
+            - $ref: '#/components/schemas/Counter'
+          description: Количество пропущенных дубликатов
+        partial_records_merged:
+          allOf:
+            - $ref: '#/components/schemas/Counter'
+          description: Счётчик объединения частичных записей
+        late_records_included:
+          allOf:
+            - $ref: '#/components/schemas/Counter'
+          description: Количество учтённых опоздавших записей
+      example:
+        msisdn: '79161234567'
+        period:
+          from: '2026-09-01T00:00:00Z'
+          to: '2026-10-01T00:00:00Z'
+        home_plmn:
+          mcc: '250'
+          mnc: '01'
+        voice:
+          incoming:
+            events: 42
+            duration_sec: 7310
+          outgoing:
+            events: 57
+            duration_sec: 9120
+          failed_attempts: 5
+        sms:
+          incoming: 18
+          outgoing: 23
+        roaming:
+          events: 3
+          duration_sec: 640
+          partner_plmns:
+            - '262-01'
+        source_record_count: 187
+        duplicates_skipped: 3
+        partial_records_merged: 7
+        late_records_included: 2
+
+    UdrList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Udr'
+
+    SubscriberProfile:
+      type: string
+      enum:
+        - private
+        - business
+        - light_user
+        - roamer
+        - heavy_user
+
+    Subscriber:
+      type: object
+      required:
+        - msisdn
+        - imsi
+        - mcc
+        - mnc
+        - registration_date
+        - profile
+      properties:
+        msisdn:
+          $ref: '#/components/schemas/Msisdn'
+        imsi:
+          type: string
+          pattern: '^[0-9]{1,15}$'
+          example: '250011234567890'
+        mcc:
+          $ref: '#/components/schemas/Mcc'
+        mnc:
+          $ref: '#/components/schemas/Mnc'
+        registration_date:
+          type: string
+          format: date
+          example: '2024-03-12'
+        profile:
+          $ref: '#/components/schemas/SubscriberProfile'
+      example:
+        msisdn: '79161234567'
+        imsi: '250011234567890'
+        mcc: '250'
+        mnc: '01'
+        registration_date: '2024-03-12'
+        profile: private
+
+    SubscriberList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Subscriber'
+
+    Health:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - unavailable
+
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: INVALID_REQUEST
+        message:
+          type: string
+          example: Invalid request parameters
+
+  responses:
+    BadRequest:
+      description: Некорректные параметры запроса
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: INVALID_REQUEST
+            message: Invalid request parameters
+
+    NotFound:
+      description: Ресурс не найден
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: NOT_FOUND
+            message: Resource not found
+
+    Conflict:
+      description: Конфликт с текущим состоянием ресурса
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: INVALID_STATE
+            message: Operation is not allowed in current state
+
+    InternalError:
+      description: Внутренняя ошибка сервиса
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: INTERNAL_ERROR
+            message: Internal server error
