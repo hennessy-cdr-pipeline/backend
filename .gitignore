@@ -35,3 +35,8 @@ go.work.sum
 
 /cdr_output/
 mediation_result/
+
+# Generated datasets. Keep reference/expected/ under version control.
+/reference/clean/
+/reference/dirty/
+/replay/
