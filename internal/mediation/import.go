@@ -15,6 +15,8 @@ import (
 )
 
 type FileStore interface {
+	Receipts(context.Context, int64) ([]postgres.Receipt, error)
+	FileOutput(context.Context, int64) (postgres.FileOutput, error)
 	SaveFile(context.Context, int64, *postgres.IngestedFile) error
 }
 
@@ -108,8 +110,25 @@ func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, cou
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		return fmt.Errorf("manifest.json: %w", err)
 	}
-	if m.Files == nil || int64(len(m.Files)) != counts.FilesCount {
-		return errors.New("manifest file count differs from generation")
+	receipts, err := store.Receipts(ctx, id)
+	if err != nil {
+		return err
+	}
+	committed, err := checkManifest(m.Files, counts, receipts)
+	if err != nil {
+		return err
+	}
+	dest := filepath.Join(w.Output, name)
+	old, err := readRegular(filepath.Join(dest, "manifest.json"))
+	if err == nil {
+		if !bytes.Equal(old, manifest) {
+			return fmt.Errorf("existing result for %s does not match this run", name)
+		}
+		if len(committed) == len(m.Files) {
+			return nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	if err := os.MkdirAll(w.Output, 0755); err != nil {
 		return err
@@ -121,16 +140,28 @@ func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, cou
 	defer os.RemoveAll(tmp)
 	opts := Options{SubscribersPath: w.Subscribers, AcceptedDir: filepath.Join(tmp, "clean"), RejectedDir: filepath.Join(tmp, "rejected")}
 	known := make(map[string]string)
-	seen := make(map[string]bool)
-	var total int64
+	for _, dir := range []string{opts.AcceptedDir, opts.RejectedDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return err
+		}
+	}
+	// Seed the run index before processing any uncommitted file.
+	for _, receipt := range receipts {
+		if err := restoreFile(ctx, store, opts, receipt, known); err != nil {
+			return fmt.Errorf("restore %s: %w", receipt.Name, err)
+		}
+	}
 	for _, f := range m.Files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !filepath.IsLocal(f.Name) || strings.ContainsAny(f.Name, `/\:`) || filepath.Ext(f.Name) != ".csv" || seen[f.Name] {
-			return fmt.Errorf("invalid or duplicate CSV name %q", f.Name)
+		if receipt, ok := committed[f.Name]; ok {
+			r := Result{File: f.Name, Checksum: receipt.SHA256, Accepted: receipt.Accepted, Rejected: receipt.Rejected, Duplicates: receipt.Duplicates}
+			if err := appendJournal(opts.AcceptedDir, r, receipt.ReceivedAt.UTC()); err != nil {
+				return err
+			}
+			continue
 		}
-		seen[f.Name] = true
 		data, err := readRegular(filepath.Join(w.Input, name, f.Name))
 		if err != nil {
 			return err
@@ -149,22 +180,12 @@ func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, cou
 		if err := appendJournal(opts.AcceptedDir, r, file.ReceivedAt); err != nil {
 			return err
 		}
-		total += int64(f.Records)
-	}
-	if total != counts.RecordsCount {
-		return errors.New("manifest record count differs from generation")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	dest := filepath.Join(w.Output, name)
-	// Recover if the previous worker published the directory just before losing its DB session.
-	old, err := readRegular(filepath.Join(dest, "manifest.json"))
-	if err == nil && bytes.Equal(old, manifest) {
+	if old != nil {
 		return nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("existing result for %s does not match this run", name)
 	}
 	if err := os.WriteFile(filepath.Join(tmp, "manifest.json"), manifest, 0644); err != nil {
 		return err
@@ -174,4 +195,8 @@ func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, cou
 		return err
 	}
 	return os.Rename(tmp, dest)
+}
+
+func validCSVName(name string) bool {
+	return filepath.IsLocal(name) && !strings.ContainsAny(name, `/\:`) && filepath.Ext(name) == ".csv"
 }

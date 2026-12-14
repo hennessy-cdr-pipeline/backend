@@ -62,6 +62,25 @@ func ProcessFile(path string, opts Options) (Result, error) {
 	if err != nil {
 		return result, fmt.Errorf("read source file: %w", err)
 	}
+	if opts.AcceptedDir == "" {
+		opts.AcceptedDir = "clean"
+	}
+	if opts.RejectedDir == "" {
+		opts.RejectedDir = "rejected"
+	}
+	// Keep manual imports of generator directories isolated even when they
+	// share the same output roots. Arbitrary input directories keep CLI defaults.
+	dir, err := filepath.Abs(filepath.Dir(path))
+	if err != nil {
+		return result, err
+	}
+	run := filepath.Base(dir)
+	if value, ok := strings.CutPrefix(run, "run-"); ok {
+		if id, err := strconv.ParseUint(value, 10, 63); err == nil && id > 0 {
+			opts.AcceptedDir = filepath.Join(opts.AcceptedDir, run)
+			opts.RejectedDir = filepath.Join(opts.RejectedDir, run)
+		}
+	}
 	return processCSV(result.File, data, opts, nil, nil)
 }
 
@@ -80,26 +99,15 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 	if err != nil {
 		return result, err
 	}
-	if opts.AcceptedDir == "" {
-		opts.AcceptedDir = "clean"
-	}
-	if opts.RejectedDir == "" {
-		opts.RejectedDir = "rejected"
-	}
 	if err := os.MkdirAll(opts.AcceptedDir, 0o755); err != nil {
 		return result, err
 	}
 	if err := os.MkdirAll(opts.RejectedDir, 0o755); err != nil {
 		return result, err
 	}
-	outputName := strings.TrimSuffix(result.File, filepath.Ext(result.File)) + "_" + result.Checksum[:12] + ".csv"
-	acceptedPath := filepath.Join(opts.AcceptedDir, outputName)
-	rejectedPath := filepath.Join(opts.RejectedDir, strings.TrimSuffix(outputName, ".csv")+"_rejected.csv")
+	acceptedPath, rejectedPath := outputPaths(opts, result)
 	if old, err := os.ReadFile(acceptedPath + ".sha256"); err == nil && strings.TrimSpace(string(old)) == result.Checksum {
 		result.SkippedDuplicate = true
-		if err := appendJournal(opts.AcceptedDir, result, time.Now().UTC()); err != nil {
-			return result, err
-		}
 		return result, nil
 	}
 	if knownRecords == nil {
@@ -113,6 +121,9 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 	header, err := reader.Read()
 	if err != nil {
 		return result, fmt.Errorf("read CSV header: %w", err)
+	}
+	if file != nil {
+		file.Header = header
 	}
 	indices := make(map[string]int, len(header))
 	for i, h := range header {
@@ -191,6 +202,7 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 		if previous, exists := knownRecords[record["record_id"]]; exists {
 			if previous == content {
 				if file != nil {
+					stored.DuplicateRecordID = record["record_id"]
 					file.Rows = append(file.Rows, stored)
 				}
 				result.Duplicates++
@@ -226,7 +238,21 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 	return result, nil
 }
 
+func outputPaths(opts Options, r Result) (string, string) {
+	base := strings.TrimSuffix(r.File, filepath.Ext(r.File)) + "_" + r.Checksum[:12]
+	return filepath.Join(opts.AcceptedDir, base+".csv"), filepath.Join(opts.RejectedDir, base+"_rejected.csv")
+}
+
 func rowFingerprint(row []string) string {
+	// The transport filename can change when an event is delivered again.
+	if len(row) == len(columns) {
+		row = append([]string(nil), row...)
+		for i, name := range columns {
+			if name == "source_file" {
+				row[i] = ""
+			}
+		}
+	}
 	b, _ := json.Marshal(row)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -408,6 +434,8 @@ func normalizeValidate(r map[string]string, subs map[string]string) string {
 		roaming = strconv.FormatBool(b)
 	}
 	r["roaming_flag"] = roaming
+	r["sequence_number"] = strconv.Itoa(seq)
+	r["duration_sec"] = strconv.Itoa(duration)
 	if roaming == "true" && r["partner_plmn"] == "" {
 		return "partner_plmn is required for roaming record"
 	}
