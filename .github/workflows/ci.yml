@@ -72,6 +72,15 @@ jobs:
             if [[ "$state" == 'succeeded|10|t' ]]; then
               jq -e '([.files[].records] | add) == 10' "cdr_output/run-$run_id/manifest.json"
               jq -se '([.[].accepted] | add) == 10' "mediation_result/run-$run_id/clean/ingestion.jsonl"
+              stored=$(docker compose exec -T postgres psql -U cdr -d cdr -At -v ON_ERROR_STOP=1 -c "
+                SELECT count(*) = m.files_count AND sum(i.accepted) = 10
+                  AND sum(i.rejected + i.duplicates) = 0
+                  AND bool_and((SELECT count(*) FROM cdr_raw r WHERE r.file_id = i.id) = i.accepted)
+                  AND bool_and((SELECT count(*) FROM cdr_clean c WHERE c.file_id = i.id) = i.accepted)
+                FROM cdr_ingestion i JOIN cdr_run_stages m USING (run_id)
+                WHERE i.run_id = $run_id AND m.stage = 'mediation'
+                GROUP BY m.files_count")
+              test "$stored" = t
               exit 0
             fi
             sleep 1
