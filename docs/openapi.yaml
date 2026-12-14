@@ -882,7 +882,11 @@ components:
         late_records_included:
           allOf:
             - $ref: '#/components/schemas/Counter'
-          description: Количество учтённых опоздавших записей
+          description: >-
+            Число принятых после дедупликации CDR в выбранных событиях,
+            для которых ingest_time - start_time строго больше 6 часов.
+            Каждая часть звонка проверяется отдельно. При задержке ровно
+            6 часов запись входит в отчёт, но счётчик не увеличивается.
       example:
         msisdn: '79161234567'
         period:

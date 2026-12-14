@@ -9,32 +9,46 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hennessy-cdr-pipeline/backend/internal/mediation"
 	"github.com/hennessy-cdr-pipeline/backend/internal/postgres"
 	"github.com/jackc/pgx/v5"
 )
 
 func callPart(charge string, seq int, kind string, seconds int, cause string) string {
+	return callPartAt(charge, seq, kind, seconds, cause, "2026-02-01T00:01:00Z")
+}
+
+func callPartAt(charge string, seq int, kind string, seconds int, cause, ingest string) string {
 	start := "2026-02-01T00:00:10Z"
 	if seq == 1 {
 		start = "2026-01-31T23:59:50Z"
 	}
 	return cdr("record_id", fmt.Sprintf("%s-%d", charge, seq), "charging_id", charge,
 		"sequence_number", strconv.Itoa(seq), "partial_type", kind, "duration_sec", strconv.Itoa(seconds),
-		"cause_for_term", cause, "start_time", start, "ingest_time", "2026-02-01T00:01:00Z")
+		"cause_for_term", cause, "start_time", start, "ingest_time", ingest)
 }
 
-func TestMediationEventsPostgres(t *testing.T) {
+type eventFixture struct {
+	ctx      context.Context
+	url      string
+	conn     *pgx.Conn
+	importer mediation.Importer
+	create   func(seed int64, a, b []string) int64
+}
+
+func setupEvents(t *testing.T) eventFixture {
+	t.Helper()
 	url := os.Getenv("CDR_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("CDR_TEST_DATABASE_URL is unset")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	db, err := postgres.Open(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close(context.Background())
+	t.Cleanup(func() { db.Close(context.Background()) })
 	conn, err := pgx.Connect(ctx, url)
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +78,12 @@ func TestMediationEventsPostgres(t *testing.T) {
 		}
 		return id
 	}
+	return eventFixture{ctx, url, conn, w, create}
+}
+
+func TestMediationEventsPostgres(t *testing.T) {
+	f := setupEvents(t)
+	ctx, url, conn, w, create := f.ctx, f.url, f.conn, f.importer, f.create
 	const partial = "PARTIAL_RECORD"
 	const normal = "NORMAL_RELEASE"
 	const failed = "UNSUCCESSFUL_ATTEMPT"
