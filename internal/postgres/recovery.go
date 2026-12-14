@@ -40,10 +40,10 @@ func (s *Store) FileOutput(ctx context.Context, fileID int64) (FileOutput, error
 	var out FileOutput
 	rows, err := s.conn.Query(ctx, `SELECT ARRAY[
         record_id,record_type,served_imsi,served_msisdn,calling_number,called_number,
-        to_char(start_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        rtrim(rtrim(to_char(start_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US'),'0'),'.') || 'Z',
         duration_sec::text,cause_for_term,mcc,mnc,lac,cell_id,recording_entity,charging_id,
         sequence_number::text,partial_type,
-        to_char(ingest_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        rtrim(rtrim(to_char(ingest_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US'),'0'),'.') || 'Z',
         source_file,roaming_flag::text,partner_plmn]
         FROM cdr_clean WHERE file_id=$1 ORDER BY row_number`, fileID)
 	if err != nil {

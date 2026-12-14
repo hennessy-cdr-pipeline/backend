@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/hennessy-cdr-pipeline/backend/internal/mediation"
 	"github.com/hennessy-cdr-pipeline/backend/internal/postgres"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const header = "record_id,record_type,served_imsi,served_msisdn,calling_number,called_number,start_time,duration_sec,cause_for_term,mcc,mnc,lac,cell_id,recording_entity,charging_id,sequence_number,partial_type,ingest_time,source_file,roaming_flag,partner_plmn\r\n"
@@ -92,6 +94,20 @@ func TestIngestionRows(t *testing.T) {
 	}
 }
 
+// Inject a real unique-index violation after CSV validation. Invalid input
+// bytes must now be rejected per row, not used to trigger database errors.
+type duplicateOnCopy struct{ *postgres.Store }
+
+func (s duplicateOnCopy) SaveFile(ctx context.Context, id int64, f *postgres.IngestedFile) error {
+	if f.Name == "b.csv" {
+		if len(f.Rows) != 1 || f.Rows[0].Clean == nil {
+			return fmt.Errorf("expected a valid row in b.csv")
+		}
+		f.Rows[0].Clean["record_id"] = "r1"
+	}
+	return s.Store.SaveFile(ctx, id, f)
+}
+
 func TestFileRollbackPostgres(t *testing.T) {
 	url := os.Getenv("CDR_TEST_DATABASE_URL")
 	if url == "" {
@@ -119,24 +135,10 @@ func TestFileRollbackPostgres(t *testing.T) {
 		}
 	}()
 
-	// PostgreSQL text rejects NUL after the journal INSERT and raw bytea COPY.
-	_, counts := writeRun(t, w, id, strings.Replace(voice, "r1", "r2\x00", 1))
-	attempt, err := db.StartStage(ctx, id, postgres.Generation)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.FinishStage(ctx, id, postgres.Generation, attempt, counts); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Scan(ctx, url); err == nil || !strings.Contains(err.Error(), "copy clean") {
-		t.Fatalf("expected COPY failure, got %v", err)
-	}
-	stages, err := db.GetStages(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stages[1].Status != postgres.Failed || !strings.Contains(stages[1].LastError, "b.csv") {
-		t.Fatalf("stage: %+v", stages[1])
+	manifest, counts := writeRun(t, w, id, strings.Replace(voice, "r1", "r2", 1))
+	var pgErr *pgconn.PgError
+	if err := w.ProcessRun(ctx, id, manifest, counts, duplicateOnCopy{db}); !errors.As(err, &pgErr) || pgErr.Code != "23505" || pgErr.ConstraintName != "cdr_clean_run_record_idx" {
+		t.Fatalf("expected unique violation during COPY, got %v", err)
 	}
 
 	var ok bool
