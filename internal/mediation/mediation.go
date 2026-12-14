@@ -3,6 +3,7 @@
 package mediation
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -59,8 +60,17 @@ func ProcessFile(path string, opts Options) (Result, error) {
 	if err != nil {
 		return result, fmt.Errorf("read source file: %w", err)
 	}
+	return processCSV(result.File, data, opts, nil, nil)
+}
+
+// Automatic imports share the record index only within one run.
+func processCSV(name string, data []byte, opts Options, knownRecords map[string]string, expectedSHA *string) (Result, error) {
+	result := Result{File: name}
 	sum := sha256.Sum256(data)
 	result.Checksum = hex.EncodeToString(sum[:])
+	if expectedSHA != nil && !strings.EqualFold(*expectedSHA, result.Checksum) {
+		return result, errors.New("SHA-256 mismatch")
+	}
 	subs, err := loadSubscribers(opts.SubscribersPath)
 	if err != nil {
 		return result, err
@@ -87,17 +97,13 @@ func ProcessFile(path string, opts Options) (Result, error) {
 		}
 		return result, nil
 	}
-	knownRecords, err := loadAcceptedRecords(opts.AcceptedDir)
-	if err != nil {
-		return result, err
+	if knownRecords == nil {
+		knownRecords, err = loadAcceptedRecords(opts.AcceptedDir)
+		if err != nil {
+			return result, err
+		}
 	}
-
-	in, err := os.Open(path)
-	if err != nil {
-		return result, err
-	}
-	defer in.Close()
-	reader := csv.NewReader(in)
+	reader := csv.NewReader(bytes.NewReader(data))
 	reader.FieldsPerRecord = -1
 	header, err := reader.Read()
 	if err != nil {

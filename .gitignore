@@ -34,3 +34,4 @@ go.work.sum
 .vscode/
 
 /cdr_output/
+mediation_result/

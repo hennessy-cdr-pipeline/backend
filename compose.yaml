@@ -57,5 +57,19 @@ services:
       - ./cdr_output:/output
     command: ["-listen", "0.0.0.0:50051", "-out-dir", "/output"]
 
+  mediation:
+    build:
+      context: .
+      target: mediation
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      CDR_DATABASE_URL: postgres://cdr:cdr_local@postgres:5432/cdr?sslmode=disable&connect_timeout=5
+    volumes:
+      - ./cdr_output:/output:ro
+      - ./mediation_result:/results
+    command: ["-watch", "/output", "-result-dir", "/results"]
+
 volumes:
   postgres_data:
