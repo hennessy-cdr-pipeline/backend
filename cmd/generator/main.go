@@ -10,7 +10,7 @@ import (
 	"syscall"
 
 	"github.com/hennessy-cdr-pipeline/backend/internal/generator"
-	"github.com/hennessy-cdr-pipeline/backend/internal/generator/postgres"
+	"github.com/hennessy-cdr-pipeline/backend/internal/postgres"
 )
 
 const defaultCount = 10

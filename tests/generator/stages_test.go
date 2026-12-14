@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/hennessy-cdr-pipeline/backend/internal/generator"
-	"github.com/hennessy-cdr-pipeline/backend/internal/generator/postgres"
+	"github.com/hennessy-cdr-pipeline/backend/internal/postgres"
 	"github.com/jackc/pgx/v5"
 )
 

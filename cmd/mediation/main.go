@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/hennessy-cdr-pipeline/backend/internal/mediation"
 )
@@ -16,7 +20,29 @@ func main() {
 	subscribers := flag.String("subscribers", "data/subscribers.csv", "справочник абонентов")
 	accepted := flag.String("accepted-dir", filepath.Join("mediation_result", "clean"), "каталог нормализованных записей")
 	rejected := flag.String("rejected-dir", filepath.Join("mediation_result", "rejected"), "каталог отклонённых записей")
+	watch := flag.String("watch", "", "общий каталог прогонов генератора")
+	output := flag.String("result-dir", "mediation_result", "каталог результатов автоматического приёма")
+	interval := flag.Duration("interval", 5*time.Second, "интервал между проверками каталога")
 	flag.Parse()
+	if *watch != "" {
+		url := os.Getenv("CDR_DATABASE_URL")
+		if url == "" || *interval <= 0 {
+			log.Fatal("-watch requires CDR_DATABASE_URL and a positive -interval")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		worker := mediation.Importer{Input: *watch, Output: *output, Subscribers: *subscribers}
+		for ctx.Err() == nil {
+			if err := worker.Scan(ctx, url); err != nil {
+				log.Print(err)
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(*interval):
+			}
+		}
+		return
+	}
 	info, err := os.Stat(*input)
 	if err != nil {
 		log.Fatal(err)

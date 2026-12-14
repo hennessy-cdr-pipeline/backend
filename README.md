@@ -69,7 +69,7 @@ docker compose exec postgres psql -U cdr -d cdr -c "SELECT r.id, r.seed, count(c
 
 Compose применяет миграцию перед запуском генератора. Она дополняет статусы прежних прогонов и подходит для существующего тома PostgreSQL. При запуске и тестировании с хоста примените её командой `docker compose run --rm migrate`.
 
-Интеграционные тесты сверяют CDR с файлами и проверяют статусы обоих этапов. После миграции задайте `CDR_TEST_DATABASE_URL` со значением `postgres://cdr:cdr_local@127.0.0.1:5432/cdr?sslmode=disable` и выполните `go test ./test/generator -run 'TestGenerator(PersistsCDRs|RunStages)InPostgres' -count=1`.
+Интеграционные тесты сверяют CDR с файлами и проверяют статусы обоих этапов. После миграции задайте `CDR_TEST_DATABASE_URL` со значением `postgres://cdr:cdr_local@127.0.0.1:5432/cdr?sslmode=disable` и выполните `go test ./tests/generator -run 'TestGenerator(PersistsCDRs|RunStages)InPostgres' -count=1`.
 
 ## Generator Service (gRPC)
 
@@ -91,7 +91,22 @@ go run ./cmd/generator-service
 
 По умолчанию сервис слушает `127.0.0.1:50051` и пишет CSV и манифест в `cdr_output/run-<run_id>`. Флаги `-listen`, `-out-dir` и `-subscribers` задают адрес, корневой каталог и справочник. На одну БД запускайте один экземпляр Generator Service. После аварийного завершения незавершённые прогоны сервиса перейдут в `failed` при следующем запуске.
 
-Для автоматического импорта из общей папки медиация должна брать `cdr_output/run-<run_id>` при `generation=succeeded` в `cdr_run_stages` и наличии `manifest.json`. Манифест содержит список файлов прогона и их контрольные суммы. Текущую CLI-команду медиации запускайте с `-input` на конкретный каталог готового прогона.
+Для автоматического приёма прогонов Generator Service запустите оба сервиса.
+
+```bash
+docker compose up --build -d generator-service mediation
+```
+
+Медиация проверяет готовые прогоны при запуске и затем каждые 5 секунд. На хосте аналогичный режим запускается командой `go run ./cmd/mediation -watch cdr_output -result-dir mediation_result -interval 5s` с переменной окружения `CDR_DATABASE_URL`. Для разовых каталогов CLI вроде `run-01` используйте ручной режим `-input`.
+
+### Автоматический приём из папки (задача 2, п. 1)
+
+- Условия старта — `generation=succeeded` в PostgreSQL и доступный `cdr_output/run-<run_id>/manifest.json`. Без манифеста этап остаётся в ожидании. Имя каталога содержит десятичный ID без ведущих нулей.
+- Сервис читает только перечисленные CSV в порядке манифеста, сверяет SHA-256, число строк каждого файла и общие счётчики генерации. Постановка допускает JSONL и вместе с карточкой кейса упоминает CSV/JSONL. В этом сценарии генератор и приём используют CSV. JSONL используется для журнала.
+- После проверки всего прогона сервис публикует каталог `mediation_result/run-<run_id>` с копией манифеста, `clean/`, `rejected/` и `clean/ingestion.jsonl`. Разные прогоны имеют независимые индексы записей. В `cdr_run_stages` для `mediation` сохраняются статус, попытка, число файлов и число входных строк с учётом отклонённых и дублей.
+- Успешные прогоны пропускаются. После прерывания обработка возобновляется с начала прогона. Ошибка проверки переводит этап в `failed` с причиной в `last_error`. После устранения причины верните только этот этап в `pending` для повтора.
+- Проверки — `go test ./tests/mediation -v` (два прогона, повтор, повреждённый манифест, лишние и отсутствующие файлы). При заданном `CDR_TEST_DATABASE_URL` тест также проверяет оба условия старта и переходы этапа. CI запускает через Compose генерацию 10 чистых записей, сверяет счётчики и журнал.
+- Транзакционная запись строк и журнала в PostgreSQL (п. 9–10), проверка неизменности агрегатов и сравнение UDR с эталоном остаются отдельными этапами приёмки.
 
 `StartRun` возвращает `run_id` сразу после регистрации фоновой задачи. Повтор с тем же `request_id` и теми же настройками возвращает тот же `run_id`. При изменении настроек нужен новый `request_id`. `StopRun` принимает запрос на отмену. Итоговый статус и счётчики хранятся в `cdr_run_stages`.
 
@@ -111,7 +126,7 @@ buf lint
 buf generate
 ```
 
-Для проверки с живой БД задайте `CDR_TEST_DATABASE_URL` и запустите `go test ./test/generator -run '^TestGeneratorServiceInPostgres$' -count=1 -v`.
+Для проверки с живой БД задайте `CDR_TEST_DATABASE_URL` и запустите `go test ./tests/generator -run '^TestGeneratorServiceInPostgres$' -count=1 -v`.
 
 ## Эталонные наборы
 
