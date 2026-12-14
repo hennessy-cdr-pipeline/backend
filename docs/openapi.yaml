@@ -770,6 +770,10 @@ components:
 
     VoiceDirectionStats:
       type: object
+      description: >-
+        Один логический звонок учитывается один раз по времени начала первой
+        доступной части. Длительность не обрезается на границе периода.
+        Длительность неуспешной попытки исключается.
       required:
         - events
         - duration_sec
@@ -791,7 +795,9 @@ components:
         outgoing:
           $ref: '#/components/schemas/VoiceDirectionStats'
         failed_attempts:
-          $ref: '#/components/schemas/Counter'
+          allOf:
+            - $ref: '#/components/schemas/Counter'
+          description: Число UNSUCCESSFUL_ATTEMPT без учёта неполных цепочек.
 
     SmsStats:
       type: object
@@ -836,6 +842,7 @@ components:
         - source_record_count
         - duplicates_skipped
         - partial_records_merged
+        - partials_incomplete
         - late_records_included
       properties:
         msisdn:
@@ -853,7 +860,7 @@ components:
         source_record_count:
           allOf:
             - $ref: '#/components/schemas/Counter'
-          description: Количество исходных записей
+          description: Количество принятых после дедупликации записей, включая каждую часть звонка
         duplicates_skipped:
           allOf:
             - $ref: '#/components/schemas/Counter'
@@ -861,7 +868,17 @@ components:
         partial_records_merged:
           allOf:
             - $ref: '#/components/schemas/Counter'
-          description: Счётчик объединения частичных записей
+          description: >-
+            Число частей, объединённых в логические звонки, включая неполные
+            цепочки. Три части дают 3, одиночный фрагмент и обычный звонок
+            дают 0. Повтор одного sequence_number учитывается один раз.
+        partials_incomplete:
+          type: boolean
+          description: >-
+            true, если среди звонков абонента после применения фильтров отчёта
+            есть хотя бы одна неполная цепочка. Её доступная длительность
+            включается в duration_sec, а failed_attempts не увеличивается.
+            При отсутствии таких звонков возвращается false.
         late_records_included:
           allOf:
             - $ref: '#/components/schemas/Counter'
@@ -893,6 +910,7 @@ components:
         source_record_count: 187
         duplicates_skipped: 3
         partial_records_merged: 7
+        partials_incomplete: false
         late_records_included: 2
 
     UdrList:
