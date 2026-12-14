@@ -82,9 +82,11 @@ jobs:
                 GROUP BY m.files_count")
               test "$stored" = t
               events=$(docker compose exec -T postgres psql -U cdr -d cdr -At -v ON_ERROR_STOP=1 -c "
-                SELECT count(*),sum(source_record_count),sum(partial_records_merged),bool_or(partials_incomplete)
+                SELECT count(*),sum(source_record_count),sum(partial_records_merged),bool_or(partials_incomplete),
+                  sum(late_records_included) = (SELECT count(*) FROM cdr_clean
+                    WHERE run_id=$run_id AND ingest_time > start_time + interval '6 hours')
                 FROM cdr_events WHERE run_id=$run_id")
-              test "$events" = '10|10|0|f'
+              test "$events" = '10|10|0|f|t'
               exit 0
             fi
             sleep 1

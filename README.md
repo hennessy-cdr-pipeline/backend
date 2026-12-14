@@ -151,6 +151,7 @@ GROUP BY c.served_msisdn;
 - Если номера повторяются, для длительности и причины завершения берётся первая запись позиции по `file_id, row_number`. Повтор номера, пропуск, неверный порядок типов или отсутствие начала либо конца дают `partials_incomplete=true`. В длительность отчёта включается доступная сумма, даже если полученный `LAST` указывает на неуспешную попытку.
 - `duration_sec` хранит сумму длительностей события. Для голосовых агрегатов суммируйте `voice_duration_sec`. У полной неуспешной попытки `voice_duration_sec=0` и `failed_attempts=1`. У неполной цепочки всегда `failed_attempts=0`.
 - `source_record_count` считает принятые CDR после дедупликации. ТЗ не задаёт точную формулу `partial_records_merged`. В проекте это количество разных позиций, вошедших в склейку из двух и более частей. Три части дают одно событие, три исходные записи и три объединённые части. Одиночный фрагмент даёт одно событие с флагом неполноты и ноль объединённых частей.
+- `late_records_included` считает исходные CDR с задержкой `ingest_time - start_time > 6 часов` после дедупликации. Ровно 6 часов допустимы без увеличения счётчика. Каждая часть проверяется по собственным меткам времени. Две опоздавшие части одного звонка дают одно событие и две поздние записи. Период по-прежнему определяется началом события.
 
 Пример выборки для одного абонента за январь. Для [обеих операций UDR](docs/openapi.yaml) флаг `partials_incomplete` обязателен. Он относится к выбранному периоду и фильтрам, пустая выборка даёт `false`.
 
@@ -160,6 +161,7 @@ SELECT count(*) FILTER (WHERE record_type IN ('MOC', 'MTC')) AS voice_events,
        coalesce(sum(failed_attempts), 0) AS failed_attempts,
        coalesce(sum(source_record_count), 0) AS source_record_count,
        coalesce(sum(partial_records_merged), 0) AS partial_records_merged,
+       coalesce(sum(late_records_included), 0) AS late_records_included,
        coalesce(bool_or(partials_incomplete), false) AS partials_incomplete
 FROM cdr_events
 WHERE run_id = 17 AND served_msisdn = '79161234567'
