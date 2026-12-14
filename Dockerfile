@@ -1,7 +1,9 @@
-FROM golang:1.27.4-alpine AS build
+FROM golang:1.27.4-alpine AS go-deps
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
+
+FROM go-deps AS build
 COPY cmd/generator ./cmd/generator
 COPY cmd/generator-service ./cmd/generator-service
 COPY internal/generator ./internal/generator
@@ -18,6 +20,16 @@ FROM build AS build-mediation
 COPY cmd/mediation ./cmd/mediation
 COPY internal/mediation ./internal/mediation
 RUN CGO_ENABLED=0 go build -trimpath -o /tmp/mediation ./cmd/mediation
+
+FROM postgres:19.0 AS reference-test
+COPY --from=golang:1.27.4 /usr/local/go /usr/local/go
+COPY --from=go-deps --chown=postgres:postgres /go/pkg/mod /tmp/go/pkg/mod
+ENV PATH="/usr/local/go/bin:${PATH}" CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go GOPROXY=off
+WORKDIR /app
+COPY --from=go-deps /app/go.mod /app/go.sum ./
+USER postgres
+RUN go mod verify
+ENTRYPOINT ["/bin/sh", "-ec"]
 
 FROM alpine:3.24 AS runtime
 WORKDIR /app

@@ -28,6 +28,32 @@ services:
     entrypoint: ["psql", "-h", "postgres", "-U", "cdr", "-d", "cdr", "-v", "ON_ERROR_STOP=1"]
     command: ["-f", "/migrations/002-run-stages.sql", "-f", "/migrations/003-generator-requests.sql", "-f", "/migrations/004-mediation-storage.sql", "-f", "/migrations/005-mediation-deduplication.sql", "-f", "/migrations/006-mediation-events.sql"]
 
+  reference-test:
+    profiles: [test]
+    build:
+      context: .
+      target: reference-test
+    network_mode: none
+    environment:
+      CDR_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+    volumes:
+      - ./cmd:/app/cmd:ro
+      - ./internal:/app/internal:ro
+      - ./proto:/app/proto:ro
+      - ./tests:/app/tests:ro
+      - ./data:/app/data:ro
+      - ./db/init:/app/migrations:ro
+      - ./reference/expected:/app/reference/expected:ro
+    command:
+      - |
+        initdb -D /tmp/reference-db -A trust -E UTF8
+        pg_ctl -D /tmp/reference-db -o "-k /tmp -h 127.0.0.1" -w start
+        trap 'pg_ctl -D /tmp/reference-db -m fast -w stop' EXIT
+        for migration in /app/migrations/*.sql; do
+          psql -X -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f "$$migration"
+        done
+        go test -mod=readonly -count=1 -v -run '^TestReference(Datasets|Mediation)' ./tests/generator ./tests/mediation
+
   generator:
     profiles: [cli]
     build:
