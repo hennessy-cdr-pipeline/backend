@@ -26,6 +26,14 @@ type memoryStore struct {
 	files []postgres.IngestedFile
 }
 
+func (s *memoryStore) Receipts(context.Context, int64) ([]postgres.Receipt, error) {
+	return nil, nil
+}
+
+func (s *memoryStore) FileOutput(context.Context, int64) (postgres.FileOutput, error) {
+	return postgres.FileOutput{}, errors.New("unexpected recovery")
+}
+
 func (s *memoryStore) SaveFile(_ context.Context, _ int64, f *postgres.IngestedFile) error {
 	s.files = append(s.files, *f)
 	return nil

@@ -70,7 +70,7 @@ func TestIngestionRows(t *testing.T) {
 	if string(first.Raw) != voice || first.Clean["served_msisdn"] != "79161234567" || first.Clean["start_time"] != "2026-01-01T01:00:00Z" {
 		t.Fatalf("normalization: %+v", first)
 	}
-	if string(dup.Raw) != voice || dup.Clean != nil || dup.Rejection != "" {
+	if string(dup.Raw) != voice || dup.Clean != nil || dup.Rejection != "" || dup.DuplicateRecordID != "r1" {
 		t.Fatalf("duplicate: %+v", dup)
 	}
 	if string(rejected.Raw) != bad || !strings.Contains(rejected.Rejection, "line 4: got 2 fields") {
@@ -144,7 +144,7 @@ func TestFileRollbackPostgres(t *testing.T) {
      i.file_name='a.csv' AND i.sha256=$2 AND i.received_at IS NOT NULL
      AND i.accepted=1 AND i.rejected=1 AND i.duplicates=1
      AND (SELECT count(*) FROM cdr_raw WHERE file_id=i.id)=3
-     AND EXISTS (SELECT FROM cdr_raw WHERE file_id=i.id AND row_number=3 AND is_duplicate AND raw_record=$3)
+     AND EXISTS (SELECT FROM cdr_raw WHERE file_id=i.id AND row_number=3 AND is_duplicate AND duplicate_record_id='r1' AND raw_record=$3)
      AND EXISTS (SELECT FROM cdr_clean WHERE file_id=i.id AND row_number=2 AND served_msisdn='79161234567'
          AND start_time='2026-01-01 01:00:00+00' AND duration_sec=42 AND NOT roaming_flag)
      AND EXISTS (SELECT FROM cdr_rejected JOIN cdr_raw USING(file_id,row_number)

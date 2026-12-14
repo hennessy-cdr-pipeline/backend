@@ -10,39 +10,44 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// A duplicate has neither a clean record nor a rejection reason.
+// A duplicate points to the first clean record in the same run.
 type IngestedRow struct {
-	Raw       []byte
-	Clean     map[string]string
-	Rejection string
+	Raw               []byte
+	DuplicateRecordID string
+	Clean             map[string]string
+	Rejection         string
 }
 
 type IngestedFile struct {
 	Name, SHA256 string
+	Header       []string
 	ReceivedAt   time.Time
 	Rows         []IngestedRow
 }
 
 // SaveFile commits one file and restores its original receipt time on recovery.
 func (s *Store) SaveFile(ctx context.Context, runID int64, file *IngestedFile) error {
-	var accepted, rejected int
+	var accepted, rejected, duplicates int
 	for _, row := range file.Rows {
 		switch {
 		case row.Clean != nil:
 			accepted++
 		case row.Rejection != "":
 			rejected++
+		case row.DuplicateRecordID != "":
+			duplicates++
+		default:
+			return errors.New("missing ingestion row outcome")
 		}
 	}
-	duplicates := len(file.Rows) - accepted - rejected
 
 	return pgx.BeginFunc(ctx, s.conn, func(tx pgx.Tx) error {
 		var id int64
 		err := tx.QueryRow(ctx, `INSERT INTO cdr_ingestion
-        (run_id,file_name,sha256,received_at,accepted,rejected,duplicates)
-        VALUES ($1,$2,$3,$4,$5,$6,$7)
+        (run_id,file_name,sha256,received_at,accepted,rejected,duplicates,csv_header)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
         ON CONFLICT (run_id,file_name) DO NOTHING RETURNING id`,
-			runID, file.Name, file.SHA256, file.ReceivedAt, accepted, rejected, duplicates).Scan(&id)
+			runID, file.Name, file.SHA256, file.ReceivedAt, accepted, rejected, duplicates, file.Header).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Recovery can revisit files committed before an interrupted run.
 			var matches bool
@@ -64,9 +69,13 @@ func (s *Store) SaveFile(ctx context.Context, runID int64, file *IngestedFile) e
 
 		raw := pgx.CopyFromSlice(len(file.Rows), func(i int) ([]any, error) {
 			row := file.Rows[i]
-			return []any{id, int64(i + 2), row.Raw, row.Clean == nil && row.Rejection == ""}, nil
+			var duplicateID any
+			if row.DuplicateRecordID != "" {
+				duplicateID = row.DuplicateRecordID
+			}
+			return []any{id, int64(i + 2), row.Raw, duplicateID != nil, duplicateID}, nil
 		})
-		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_raw"}, []string{"file_id", "row_number", "raw_record", "is_duplicate"}, raw); err != nil {
+		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_raw"}, []string{"file_id", "row_number", "raw_record", "is_duplicate", "duplicate_record_id"}, raw); err != nil {
 			return fmt.Errorf("copy raw: %w", err)
 		}
 
@@ -75,7 +84,7 @@ func (s *Store) SaveFile(ctx context.Context, runID int64, file *IngestedFile) e
 		for i, row := range file.Rows {
 			number := int64(i + 2)
 			if row.Clean != nil {
-				values, err := cleanValues(id, number, row.Clean)
+				values, err := cleanValues(runID, id, number, row.Clean)
 				if err != nil {
 					return fmt.Errorf("row %d: %w", number, err)
 				}
@@ -86,7 +95,7 @@ func (s *Store) SaveFile(ctx context.Context, runID int64, file *IngestedFile) e
 		}
 		if len(clean) > 0 {
 			if _, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_clean"}, []string{
-				"file_id", "row_number", "record_id", "record_type", "served_imsi", "served_msisdn",
+				"run_id", "file_id", "row_number", "record_id", "record_type", "served_imsi", "served_msisdn",
 				"calling_number", "called_number", "start_time", "duration_sec", "cause_for_term",
 				"mcc", "mnc", "lac", "cell_id", "recording_entity", "charging_id", "sequence_number",
 				"partial_type", "ingest_time", "source_file", "roaming_flag", "partner_plmn",
@@ -103,7 +112,7 @@ func (s *Store) SaveFile(ctx context.Context, runID int64, file *IngestedFile) e
 	})
 }
 
-func cleanValues(id, number int64, r map[string]string) ([]any, error) {
+func cleanValues(runID, id, number int64, r map[string]string) ([]any, error) {
 	start, err := time.Parse(time.RFC3339, r["start_time"])
 	if err != nil {
 		return nil, err
@@ -124,7 +133,7 @@ func cleanValues(id, number int64, r map[string]string) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []any{id, number, r["record_id"], r["record_type"], r["served_imsi"], r["served_msisdn"],
+	return []any{runID, id, number, r["record_id"], r["record_type"], r["served_imsi"], r["served_msisdn"],
 		r["calling_number"], r["called_number"], start, duration, r["cause_for_term"],
 		r["mcc"], r["mnc"], r["lac"], r["cell_id"], r["recording_entity"], r["charging_id"], sequence,
 		r["partial_type"], ingest, r["source_file"], roaming, r["partner_plmn"]}, nil
