@@ -87,3 +87,23 @@ jobs:
           done
           docker compose logs generator-service mediation
           exit 1
+
+      - name: Verify containerized mediation gRPC commands
+        run: |
+          db() {
+            docker compose exec -T postgres psql -U cdr -d cdr -Atq -v ON_ERROR_STOP=1 -c "$1"
+          }
+          # No manifest yet, so the scanner cannot claim this fixture between commands.
+          id=$(db "INSERT INTO cdr_generation_runs (seed) VALUES (42) RETURNING id")
+          db "INSERT INTO cdr_run_stages (run_id,stage,status,attempt) VALUES
+              ($id,'generation','succeeded',1), ($id,'mediation','running',1)"
+          for method in StopRun RetryRun; do
+            buf curl --schema . --protocol grpc --http2-prior-knowledge --timeout 5s \
+              --data "$(jq -cn --arg id "$id" '{runId:$id}')" \
+              "http://127.0.0.1:50052/mediation.v1.MediationService/$method"
+            expected=canceled
+            if [[ "$method" == RetryRun ]]; then expected=pending; fi
+            state=$(db "SELECT status,attempt FROM cdr_run_stages WHERE run_id=$id AND stage='mediation'")
+            test "$state" = "$expected|1"
+          done
+          db "DELETE FROM cdr_generation_runs WHERE id=$id"

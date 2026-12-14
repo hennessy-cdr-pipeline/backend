@@ -66,10 +66,12 @@ services:
         condition: service_completed_successfully
     environment:
       CDR_DATABASE_URL: postgres://cdr:cdr_local@postgres:5432/cdr?sslmode=disable&connect_timeout=5
+    ports:
+      - "127.0.0.1:50052:50052"
     volumes:
       - ./cdr_output:/output:ro
       - ./mediation_result:/results
-    command: ["-watch", "/output", "-result-dir", "/results"]
+    command: ["-watch", "/output", "-result-dir", "/results", "-listen", "0.0.0.0:50052"]
 
 volumes:
   postgres_data:

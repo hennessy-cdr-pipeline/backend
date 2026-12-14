@@ -76,17 +76,27 @@ func (w Importer) tryRun(ctx context.Context, db *postgres.Store, id int64) erro
 	if err != nil || attempt == 0 {
 		return err
 	}
-	err = w.ProcessRun(ctx, id, manifest, counts, db)
-	result := postgres.StageResult{Status: postgres.Succeeded, FilesCount: counts.FilesCount, RecordsCount: counts.RecordsCount}
-	if err != nil {
-		result = postgres.StageResult{Status: postgres.Failed, LastError: err.Error()}
-		if errors.Is(err, context.Canceled) {
-			result.Status = postgres.Canceled
-		}
+	active := postgres.MediationAttempt{Store: db, RunID: id, Attempt: attempt}
+	err = w.processRun(ctx, id, manifest, counts, active, func(publish func() error) error {
+		return active.Complete(ctx, counts, publish)
+	})
+	if err == nil || errors.Is(err, postgres.ErrStageTransition) {
+		// A user cancellation has already been persisted by StopRun.
+		return nil
+	}
+	if ctx.Err() != nil {
+		// Closing this session releases the advisory lock. Leave the running
+		// attempt recoverable, unlike an explicit user cancellation.
+		return ctx.Err()
 	}
 	finish, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return errors.Join(err, db.FinishStage(finish, id, postgres.Mediation, attempt, result))
+	result := postgres.StageResult{Status: postgres.Failed, LastError: err.Error()}
+	finishErr := db.FinishStage(finish, id, postgres.Mediation, attempt, result)
+	if errors.Is(finishErr, postgres.ErrStageTransition) {
+		return nil
+	}
+	return errors.Join(err, finishErr)
 }
 
 func readRegular(path string) ([]byte, error) {
@@ -103,6 +113,10 @@ func readRegular(path string) ([]byte, error) {
 // ProcessRun builds a complete run beside its destination. Never expose a partial journal
 // or reuse a partially written clean directory on retry.
 func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, counts postgres.StageResult, store FileStore) error {
+	return w.processRun(ctx, id, manifest, counts, store, func(publish func() error) error { return publish() })
+}
+
+func (w Importer) processRun(ctx context.Context, id int64, manifest []byte, counts postgres.StageResult, store FileStore, complete func(func() error) error) error {
 	name := fmt.Sprintf("run-%d", id)
 	var m struct {
 		Files []manifestFile `json:"files"`
@@ -125,7 +139,7 @@ func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, cou
 			return fmt.Errorf("existing result for %s does not match this run", name)
 		}
 		if len(committed) == len(m.Files) {
-			return nil
+			return complete(func() error { return nil })
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -185,7 +199,7 @@ func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, cou
 		return err
 	}
 	if old != nil {
-		return nil
+		return complete(func() error { return nil })
 	}
 	if err := os.WriteFile(filepath.Join(tmp, "manifest.json"), manifest, 0644); err != nil {
 		return err
@@ -194,7 +208,7 @@ func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, cou
 	if err := os.Chmod(tmp, 0755); err != nil {
 		return err
 	}
-	return os.Rename(tmp, dest)
+	return complete(func() error { return os.Rename(tmp, dest) })
 }
 
 func validCSVName(name string) bool {
