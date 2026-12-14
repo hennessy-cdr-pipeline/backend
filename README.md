@@ -183,6 +183,22 @@ WHERE run_id = 17 AND served_msisdn = '79161234567'
 
 Для `StopRun` подставьте идентификатор активного прогона из ответа `StartRun`.
 
+### Повтор генерации
+
+После перехода этапа `generation` в `failed` или `canceled` вызовите `RetryRun` с тем же `run_id`. В примере указан прогон 17.
+
+```powershell
+'{"runId":"17"}' | buf curl --schema . --protocol grpc --http2-prior-knowledge --data '@-' http://127.0.0.1:50051/generator.v1.GeneratorService/RetryRun
+```
+
+Сервис восстанавливает seed, количества звонков и SMS, период и режим clean из `request_config`. Пути к каталогу и справочнику берутся из текущих настроек сервиса. Для воспроизводимости нужен неизменный справочник. В одной транзакции этап переходит в `running`, номер попытки увеличивается, ошибка и счётчики сбрасываются. Пустой ответ подтверждает приём команды. Итог смотрите в `cdr_run_stages`. Повторный `StartRun` с прежним ключом сохраняет текущую попытку.
+
+Неположительный идентификатор даёт `InvalidArgument`, неизвестный — `NotFound`. Для CLI-прогонов без настроек сервиса, активных и успешных прогонов возвращается `FailedPrecondition`. При аварийном завершении сервис при следующем старте помечает прерванную генерацию как `failed`. Перед повторной выгрузкой каталог с оставшимся `.cdr-export.lock` переносится в соседний `.run-<id>-interrupted-*/output`. Непустой каталог без этой метки генератор не перезаписывает.
+
+В [OpenAPI](docs/openapi.yaml) команде соответствует `POST /api/v1/runs/{run_id}/retry` с `stage=generation`. На стороне REST нужно вызвать `GeneratorService.RetryRun` и вернуть HTTP 202 с `run_id` и `stage`. Для `stage=mediation` предусмотрен отдельный `MediationService.RetryRun`.
+
+Для проверки с тестовой БД задайте `CDR_TEST_DATABASE_URL` и выполните `go test -count=1 -v ./tests/generator -run 'TestGeneratorService|TestArchiveInterruptedExport'`. Проверяются конкурирующие повторы, отмена, восстановление параметров, сохранность файлов и завершение третьей попытки после отмены и ошибки.
+
 Контракт находится в `proto/generator/v1/generator.proto`. Для обновления Go-кода установите Buf и Go-плагины `protoc-gen-go` (`v1.36.11`) и `protoc-gen-go-grpc` (`v1.6.0`), затем выполните из `backend`:
 
 ```bash

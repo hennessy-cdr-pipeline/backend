@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	GeneratorService_StartRun_FullMethodName = "/generator.v1.GeneratorService/StartRun"
 	GeneratorService_StopRun_FullMethodName  = "/generator.v1.GeneratorService/StopRun"
+	GeneratorService_RetryRun_FullMethodName = "/generator.v1.GeneratorService/RetryRun"
 )
 
 // GeneratorServiceClient is the client API for GeneratorService service.
@@ -29,6 +30,8 @@ const (
 type GeneratorServiceClient interface {
 	StartRun(ctx context.Context, in *StartRunRequest, opts ...grpc.CallOption) (*StartRunResponse, error)
 	StopRun(ctx context.Context, in *StopRunRequest, opts ...grpc.CallOption) (*StopRunResponse, error)
+	// Start another attempt of a failed or canceled service run.
+	RetryRun(ctx context.Context, in *RetryRunRequest, opts ...grpc.CallOption) (*RetryRunResponse, error)
 }
 
 type generatorServiceClient struct {
@@ -59,12 +62,24 @@ func (c *generatorServiceClient) StopRun(ctx context.Context, in *StopRunRequest
 	return out, nil
 }
 
+func (c *generatorServiceClient) RetryRun(ctx context.Context, in *RetryRunRequest, opts ...grpc.CallOption) (*RetryRunResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RetryRunResponse)
+	err := c.cc.Invoke(ctx, GeneratorService_RetryRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GeneratorServiceServer is the server API for GeneratorService service.
 // All implementations must embed UnimplementedGeneratorServiceServer
 // for forward compatibility.
 type GeneratorServiceServer interface {
 	StartRun(context.Context, *StartRunRequest) (*StartRunResponse, error)
 	StopRun(context.Context, *StopRunRequest) (*StopRunResponse, error)
+	// Start another attempt of a failed or canceled service run.
+	RetryRun(context.Context, *RetryRunRequest) (*RetryRunResponse, error)
 	mustEmbedUnimplementedGeneratorServiceServer()
 }
 
@@ -80,6 +95,9 @@ func (UnimplementedGeneratorServiceServer) StartRun(context.Context, *StartRunRe
 }
 func (UnimplementedGeneratorServiceServer) StopRun(context.Context, *StopRunRequest) (*StopRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method StopRun not implemented")
+}
+func (UnimplementedGeneratorServiceServer) RetryRun(context.Context, *RetryRunRequest) (*RetryRunResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RetryRun not implemented")
 }
 func (UnimplementedGeneratorServiceServer) mustEmbedUnimplementedGeneratorServiceServer() {}
 func (UnimplementedGeneratorServiceServer) testEmbeddedByValue()                          {}
@@ -138,6 +156,24 @@ func _GeneratorService_StopRun_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GeneratorService_RetryRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetryRunRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GeneratorServiceServer).RetryRun(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GeneratorService_RetryRun_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GeneratorServiceServer).RetryRun(ctx, req.(*RetryRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // GeneratorService_ServiceDesc is the grpc.ServiceDesc for GeneratorService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -152,6 +188,10 @@ var GeneratorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "StopRun",
 			Handler:    _GeneratorService_StopRun_Handler,
+		},
+		{
+			MethodName: "RetryRun",
+			Handler:    _GeneratorService_RetryRun_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

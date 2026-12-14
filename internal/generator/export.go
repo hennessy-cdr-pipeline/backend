@@ -20,12 +20,37 @@ func hourlyCDRFilename(entity string, simulatedStart time.Time) string {
 	return entity + "_" + simulatedStart.Format("20060102_15") + "00.csv"
 }
 
+const exportLock = ".cdr-export.lock"
+
+// ArchiveInterruptedExport is only safe after the service has claimed a retry.
+// Normal failures clean up their own files. A process crash leaves the lock.
+func ArchiveInterruptedExport(dir string) error {
+	info, err := os.Lstat(filepath.Join(dir, exportLock))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("invalid export lock in %q", dir)
+	}
+	archive, err := os.MkdirTemp(filepath.Dir(dir), "."+filepath.Base(dir)+"-interrupted-")
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(dir, filepath.Join(archive, "output")); err != nil {
+		return errors.Join(err, os.Remove(archive))
+	}
+	return nil
+}
+
 func writeWindowFiles(ctx context.Context, dir string, windows map[string][]CDRRecord, manifest cdrManifest, persist func(iter.Seq[CDRRecord]) error) (err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	// Claim the directory before checking that it does not contain another run.
-	lockPath := filepath.Join(dir, ".cdr-export.lock")
+	lockPath := filepath.Join(dir, exportLock)
 	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("заблокировать каталог CDR %q: %w", dir, err)
