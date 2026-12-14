@@ -1,7 +1,6 @@
 package mediation
 
 import (
-	"bytes"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -69,11 +68,7 @@ func restoreFile(ctx context.Context, store FileStore, opts Options, receipt pos
 	}
 	rows := make([][]string, 0, len(output.Rejected))
 	for _, bad := range output.Rejected {
-		fields, err := csv.NewReader(bytes.NewReader(bad.Raw)).Read()
-		if err != nil {
-			fields = make([]string, len(header))
-		}
-		rows = append(rows, append(fields, bad.Reason))
+		rows = append(rows, rejectedRecord(bad.Raw, len(header), bad.Reason))
 	}
 	if err := writeOutput(rejected, append(append([]string{}, header...), "rejection_reason"), rows); err != nil {
 		return err

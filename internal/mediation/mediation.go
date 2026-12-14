@@ -22,10 +22,6 @@ import (
 
 var columns = []string{"record_id", "record_type", "served_imsi", "served_msisdn", "calling_number", "called_number", "start_time", "duration_sec", "cause_for_term", "mcc", "mnc", "lac", "cell_id", "recording_entity", "charging_id", "sequence_number", "partial_type", "ingest_time", "source_file", "roaming_flag", "partner_plmn"}
 
-var validTypes = map[string]bool{"MOC": true, "MTC": true, "SMS_MO": true, "SMS_MT": true}
-var validCauses = map[string]bool{"NORMAL_RELEASE": true, "UNSUCCESSFUL_ATTEMPT": true, "ABNORMAL_RELEASE": true, "PARTIAL_RECORD": true}
-var validPartialTypes = map[string]bool{"NONE": true, "FIRST": true, "INTERMEDIATE": true, "LAST": true}
-
 // Options configures one-file mediation run.
 type Options struct {
 	SubscribersPath string
@@ -116,27 +112,13 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 			return result, err
 		}
 	}
-	reader := csv.NewReader(bytes.NewReader(data))
-	reader.FieldsPerRecord = -1
-	header, err := reader.Read()
+	reader := newCDRReader(bytes.TrimPrefix(data, []byte("\ufeff")))
+	header, indices, err := reader.readHeader()
 	if err != nil {
-		return result, fmt.Errorf("read CSV header: %w", err)
+		return result, err
 	}
 	if file != nil {
 		file.Header = header
-	}
-	indices := make(map[string]int, len(header))
-	for i, h := range header {
-		key := strings.TrimSpace(strings.TrimPrefix(h, "\ufeff"))
-		if _, exists := indices[key]; exists {
-			return result, fmt.Errorf("duplicate CSV column %q", key)
-		}
-		indices[key] = i
-	}
-	for _, key := range columns {
-		if _, ok := indices[key]; !ok {
-			return result, fmt.Errorf("missing required CSV column %q", key)
-		}
 	}
 	cleanF, err := os.Create(acceptedPath)
 	if err != nil {
@@ -156,34 +138,24 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 	if err := rejectW.Write(rejectHeader); err != nil {
 		return result, err
 	}
-	line := 1
-	for {
-		start := reader.InputOffset()
-		row, readErr := reader.Read()
+	for line := 2; ; line++ {
+		row, raw, readErr := reader.read()
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
-		line++
-		var stored postgres.IngestedRow
-		if file != nil {
-			// InputOffset spans the original bytes even for malformed or multiline records.
-			stored.Raw = bytes.TrimLeft(data[start:reader.InputOffset()], "\r\n")
-		}
-		reject := func(fields []string, reason string) {
+		stored := postgres.IngestedRow{Raw: raw}
+		reject := func(reason string) error {
 			stored.Rejection = fmt.Sprintf("line %d: %s", line, reason)
-			rejectW.Write(append(fields, stored.Rejection))
 			result.Rejected++
 			if file != nil {
 				file.Rows = append(file.Rows, stored)
 			}
+			return rejectW.Write(rejectedRecord(raw, len(header), stored.Rejection))
 		}
-		if readErr != nil {
-			bad := make([]string, len(header))
-			reject(bad, fmt.Sprintf("malformed CSV: %v", readErr))
-			continue
-		}
-		if len(row) != len(header) {
-			reject(row, fmt.Sprintf("got %d fields, want %d", len(row), len(header)))
+		if reason := rowError(raw, readErr, len(row), len(header)); reason != "" {
+			if err := reject(reason); err != nil {
+				return result, err
+			}
 			continue
 		}
 		record := make(map[string]string, len(columns))
@@ -191,7 +163,9 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 			record[key] = strings.TrimSpace(row[indices[key]])
 		}
 		if reason := normalizeValidate(record, subs); reason != "" {
-			reject(row, reason)
+			if err := reject(reason); err != nil {
+				return result, err
+			}
 			continue
 		}
 		out := make([]string, len(columns))
@@ -208,7 +182,9 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 				result.Duplicates++
 				continue
 			}
-			reject(row, "conflicting record_id; first occurrence kept")
+			if err := reject("conflicting record_id; first occurrence kept"); err != nil {
+				return result, err
+			}
 			continue
 		}
 		knownRecords[record["record_id"]] = content
@@ -318,145 +294,4 @@ func appendJournal(dir string, result Result, receivedAt time.Time) error {
 	entry := ingestionEntry{result.File, result.Checksum, receivedAt, result.Accepted, result.Rejected, result.Duplicates}
 	err = json.NewEncoder(f).Encode(entry)
 	return errors.Join(err, f.Close())
-}
-
-func loadSubscribers(path string) (map[string]string, error) {
-	if path == "" {
-		return nil, fmt.Errorf("subscriber reference path is required")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open subscriber reference: %w", err)
-	}
-	defer f.Close()
-	r := csv.NewReader(f)
-	r.FieldsPerRecord = -1
-	h, err := r.Read()
-	if err != nil {
-		return nil, err
-	}
-	idx := map[string]int{}
-	for i, c := range h {
-		idx[strings.TrimSpace(c)] = i
-	}
-	mi, mok := idx["msisdn"]
-	ii, iok := idx["imsi"]
-	if !mok || !iok {
-		return nil, fmt.Errorf("subscriber reference must contain msisdn and imsi columns")
-	}
-	subs := map[string]string{}
-	for n := 2; ; n++ {
-		row, err := r.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("subscriber reference row %d: %w", n, err)
-		}
-		if mi >= len(row) || ii >= len(row) {
-			return nil, fmt.Errorf("subscriber reference row %d has missing fields", n)
-		}
-		msisdn, err := normalizeNumber(row[mi])
-		if err != nil {
-			return nil, fmt.Errorf("subscriber reference row %d: %w", n, err)
-		}
-		subs[msisdn] = strings.TrimSpace(row[ii])
-	}
-	return subs, nil
-}
-
-func normalizeValidate(r map[string]string, subs map[string]string) string {
-	for _, key := range columns {
-		if key == "partner_plmn" {
-			continue
-		}
-		if r[key] == "" {
-			return "required field " + key + " is empty"
-		}
-	}
-	if !validTypes[r["record_type"]] {
-		return "unsupported record_type"
-	}
-	if !validCauses[r["cause_for_term"]] {
-		return "unsupported cause_for_term"
-	}
-	if !validPartialTypes[r["partial_type"]] {
-		return "unsupported partial_type"
-	}
-	for _, key := range []string{"start_time", "ingest_time"} {
-		t, err := time.Parse(time.RFC3339, r[key])
-		if err != nil {
-			return key + " must be ISO 8601 with offset"
-		}
-		r[key] = t.UTC().Format(time.RFC3339)
-	}
-	duration, err := strconv.Atoi(r["duration_sec"])
-	if err != nil || duration < 0 {
-		return "duration_sec must be an integer >= 0"
-	}
-	if (r["record_type"] == "MOC" || r["record_type"] == "MTC") && r["cause_for_term"] == "NORMAL_RELEASE" && duration == 0 {
-		return "voice with NORMAL_RELEASE must have positive duration"
-	}
-	seq, err := strconv.Atoi(r["sequence_number"])
-	if err != nil || seq < 1 {
-		return "sequence_number must be an integer >= 1"
-	}
-	if r["partial_type"] == "NONE" && seq != 1 {
-		return "partial_type NONE requires sequence_number 1"
-	}
-	for _, key := range []string{"served_msisdn", "calling_number", "called_number"} {
-		normalized, err := normalizeNumber(r[key])
-		if err != nil {
-			return key + ": " + err.Error()
-		}
-		r[key] = normalized
-	}
-	if r["record_type"] == "MOC" || r["record_type"] == "SMS_MO" {
-		if r["calling_number"] != r["served_msisdn"] {
-			return "calling_number must equal served_msisdn for MO record"
-		}
-	} else if r["called_number"] != r["served_msisdn"] {
-		return "called_number must equal served_msisdn for MT record"
-	}
-	if imsi, ok := subs[r["served_msisdn"]]; !ok {
-		return "unknown served_msisdn"
-	} else if imsi != r["served_imsi"] {
-		return "served_imsi does not match subscriber reference"
-	}
-	roaming := r["roaming_flag"]
-	if roaming == "" {
-		roaming = strconv.FormatBool(r["mcc"]+r["mnc"] != "25001")
-	} else {
-		b, err := strconv.ParseBool(roaming)
-		if err != nil {
-			return "roaming_flag must be true or false"
-		}
-		roaming = strconv.FormatBool(b)
-	}
-	r["roaming_flag"] = roaming
-	r["sequence_number"] = strconv.Itoa(seq)
-	r["duration_sec"] = strconv.Itoa(duration)
-	if roaming == "true" && r["partner_plmn"] == "" {
-		return "partner_plmn is required for roaming record"
-	}
-	return ""
-}
-
-func normalizeNumber(value string) (string, error) {
-	s := strings.TrimSpace(value)
-	s = strings.ReplaceAll(s, "+", "")
-	s = strings.ReplaceAll(s, "-", "")
-	s = strings.ReplaceAll(s, " ", "")
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return "", fmt.Errorf("must contain digits only (optional +, spaces, hyphens)")
-		}
-	}
-	if len(s) == 10 {
-		s = "7" + s
-	}
-	if len(s) != 11 || s[0] != '7' {
-		return "", fmt.Errorf("must normalize to 7XXXXXXXXXX")
-	}
-	return s, nil
 }

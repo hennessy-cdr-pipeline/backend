@@ -85,9 +85,11 @@ func main() {
 	} else {
 		log.Fatalf("input must be a .csv file or directory: %s", *input)
 	}
+	failed := false
 	for _, file := range files {
 		result, err := mediation.ProcessFile(file, mediation.Options{SubscribersPath: *subscribers, AcceptedDir: *accepted, RejectedDir: *rejected})
 		if err != nil {
+			failed = true
 			log.Printf("%s: %v", file, err)
 			continue
 		}
@@ -96,5 +98,8 @@ func main() {
 			continue
 		}
 		fmt.Printf("%s: принято=%d отклонено=%d checksum=%s\n", result.File, result.Accepted, result.Rejected, result.Checksum)
+	}
+	if failed {
+		os.Exit(1)
 	}
 }
