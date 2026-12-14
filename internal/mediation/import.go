@@ -14,6 +14,10 @@ import (
 	"github.com/hennessy-cdr-pipeline/backend/internal/postgres"
 )
 
+type FileStore interface {
+	SaveFile(context.Context, int64, *postgres.IngestedFile) error
+}
+
 type Importer struct {
 	Input, Output, Subscribers string
 }
@@ -70,7 +74,7 @@ func (w Importer) tryRun(ctx context.Context, db *postgres.Store, id int64) erro
 	if err != nil || attempt == 0 {
 		return err
 	}
-	err = w.ProcessRun(ctx, id, manifest, counts)
+	err = w.ProcessRun(ctx, id, manifest, counts, db)
 	result := postgres.StageResult{Status: postgres.Succeeded, FilesCount: counts.FilesCount, RecordsCount: counts.RecordsCount}
 	if err != nil {
 		result = postgres.StageResult{Status: postgres.Failed, LastError: err.Error()}
@@ -96,7 +100,7 @@ func readRegular(path string) ([]byte, error) {
 
 // ProcessRun builds a complete run beside its destination. Never expose a partial journal
 // or reuse a partially written clean directory on retry.
-func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, counts postgres.StageResult) error {
+func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, counts postgres.StageResult, store FileStore) error {
 	name := fmt.Sprintf("run-%d", id)
 	var m struct {
 		Files []manifestFile `json:"files"`
@@ -131,12 +135,19 @@ func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, cou
 		if err != nil {
 			return err
 		}
-		r, err := processCSV(f.Name, data, opts, known, &f.SHA256)
+		file := postgres.IngestedFile{Name: f.Name, SHA256: f.SHA256, ReceivedAt: time.Now().UTC().Truncate(time.Microsecond)}
+		r, err := processCSV(f.Name, data, opts, known, &file)
 		if err != nil {
 			return fmt.Errorf("%s: %w", f.Name, err)
 		}
 		if r.SkippedDuplicate || r.Accepted+r.Rejected+r.Duplicates != f.Records {
 			return fmt.Errorf("%s: record count mismatch", f.Name)
+		}
+		if err := store.SaveFile(ctx, id, &file); err != nil {
+			return fmt.Errorf("save %s: %w", f.Name, err)
+		}
+		if err := appendJournal(opts.AcceptedDir, r, file.ReceivedAt); err != nil {
+			return err
 		}
 		total += int64(f.Records)
 	}

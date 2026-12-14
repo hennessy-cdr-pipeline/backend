@@ -22,6 +22,15 @@ type manifestFile struct {
 	SHA256  string `json:"sha256"`
 }
 
+type memoryStore struct {
+	files []postgres.IngestedFile
+}
+
+func (s *memoryStore) SaveFile(_ context.Context, _ int64, f *postgres.IngestedFile) error {
+	s.files = append(s.files, *f)
+	return nil
+}
+
 func newImporter(t *testing.T) mediation.Importer {
 	return mediation.Importer{Input: t.TempDir(), Output: t.TempDir(), Subscribers: filepath.Join("..", "..", "data", "subscribers.csv")}
 }
@@ -54,7 +63,7 @@ func TestPublishCleanRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 2 {
-			if err := w.ProcessRun(t.Context(), id, data, counts); err != nil {
+			if err := w.ProcessRun(t.Context(), id, data, counts, &memoryStore{}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -99,7 +108,7 @@ func TestPublishRejectsInvalidManifest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := w.ProcessRun(t.Context(), 3, bad, counts); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if err := w.ProcessRun(t.Context(), 3, bad, counts, &memoryStore{}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("want %s, got %v", tc.want, err)
 		}
 		if _, err := os.Stat(filepath.Join(w.Output, name)); !errors.Is(err, os.ErrNotExist) {

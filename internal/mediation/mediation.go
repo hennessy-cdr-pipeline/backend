@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hennessy-cdr-pipeline/backend/internal/postgres"
 )
 
 var columns = []string{"record_id", "record_type", "served_imsi", "served_msisdn", "calling_number", "called_number", "start_time", "duration_sec", "cause_for_term", "mcc", "mnc", "lac", "cell_id", "recording_entity", "charging_id", "sequence_number", "partial_type", "ingest_time", "source_file", "roaming_flag", "partner_plmn"}
@@ -64,12 +66,15 @@ func ProcessFile(path string, opts Options) (Result, error) {
 }
 
 // Automatic imports share the record index only within one run.
-func processCSV(name string, data []byte, opts Options, knownRecords map[string]string, expectedSHA *string) (Result, error) {
+func processCSV(name string, data []byte, opts Options, knownRecords map[string]string, file *postgres.IngestedFile) (Result, error) {
 	result := Result{File: name}
 	sum := sha256.Sum256(data)
 	result.Checksum = hex.EncodeToString(sum[:])
-	if expectedSHA != nil && !strings.EqualFold(*expectedSHA, result.Checksum) {
-		return result, errors.New("SHA-256 mismatch")
+	if file != nil {
+		if !strings.EqualFold(file.SHA256, result.Checksum) {
+			return result, errors.New("SHA-256 mismatch")
+		}
+		file.SHA256 = result.Checksum
 	}
 	subs, err := loadSubscribers(opts.SubscribersPath)
 	if err != nil {
@@ -92,7 +97,7 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 	rejectedPath := filepath.Join(opts.RejectedDir, strings.TrimSuffix(outputName, ".csv")+"_rejected.csv")
 	if old, err := os.ReadFile(acceptedPath + ".sha256"); err == nil && strings.TrimSpace(string(old)) == result.Checksum {
 		result.SkippedDuplicate = true
-		if err := appendJournal(opts.AcceptedDir, result); err != nil {
+		if err := appendJournal(opts.AcceptedDir, result, time.Now().UTC()); err != nil {
 			return result, err
 		}
 		return result, nil
@@ -142,20 +147,32 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 	}
 	line := 1
 	for {
+		start := reader.InputOffset()
 		row, readErr := reader.Read()
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
 		line++
+		var stored postgres.IngestedRow
+		if file != nil {
+			// InputOffset spans the original bytes even for malformed or multiline records.
+			stored.Raw = bytes.TrimLeft(data[start:reader.InputOffset()], "\r\n")
+		}
+		reject := func(fields []string, reason string) {
+			stored.Rejection = fmt.Sprintf("line %d: %s", line, reason)
+			rejectW.Write(append(fields, stored.Rejection))
+			result.Rejected++
+			if file != nil {
+				file.Rows = append(file.Rows, stored)
+			}
+		}
 		if readErr != nil {
 			bad := make([]string, len(header))
-			rejectW.Write(append(bad, fmt.Sprintf("line %d: malformed CSV: %v", line, readErr)))
-			result.Rejected++
+			reject(bad, fmt.Sprintf("malformed CSV: %v", readErr))
 			continue
 		}
 		if len(row) != len(header) {
-			rejectW.Write(append(row, fmt.Sprintf("line %d: got %d fields, want %d", line, len(row), len(header))))
-			result.Rejected++
+			reject(row, fmt.Sprintf("got %d fields, want %d", len(row), len(header)))
 			continue
 		}
 		record := make(map[string]string, len(columns))
@@ -163,8 +180,7 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 			record[key] = strings.TrimSpace(row[indices[key]])
 		}
 		if reason := normalizeValidate(record, subs); reason != "" {
-			rejectW.Write(append(append([]string{}, row...), fmt.Sprintf("line %d: %s", line, reason)))
-			result.Rejected++
+			reject(row, reason)
 			continue
 		}
 		out := make([]string, len(columns))
@@ -174,16 +190,22 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 		content := rowFingerprint(out)
 		if previous, exists := knownRecords[record["record_id"]]; exists {
 			if previous == content {
+				if file != nil {
+					file.Rows = append(file.Rows, stored)
+				}
 				result.Duplicates++
 				continue
 			}
-			rejectW.Write(append(append([]string{}, row...), fmt.Sprintf("line %d: conflicting record_id; first occurrence kept", line)))
-			result.Rejected++
+			reject(row, "conflicting record_id; first occurrence kept")
 			continue
 		}
 		knownRecords[record["record_id"]] = content
 		if err := cleanW.Write(out); err != nil {
 			return result, err
+		}
+		if file != nil {
+			stored.Clean = record
+			file.Rows = append(file.Rows, stored)
 		}
 		result.Accepted++
 	}
@@ -198,8 +220,8 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 	if err := os.WriteFile(acceptedPath+".sha256", []byte(result.Checksum+"\n"), 0o644); err != nil {
 		return result, err
 	}
-	if err := appendJournal(opts.AcceptedDir, result); err != nil {
-		return result, err
+	if file == nil {
+		return result, appendJournal(opts.AcceptedDir, result, time.Now().UTC())
 	}
 	return result, nil
 }
@@ -261,13 +283,13 @@ func loadAcceptedRecords(dir string) (map[string]string, error) {
 	return known, nil
 }
 
-func appendJournal(dir string, result Result) error {
+func appendJournal(dir string, result Result, receivedAt time.Time) error {
 	path := filepath.Join(dir, "ingestion.jsonl")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	entry := ingestionEntry{result.File, result.Checksum, time.Now().UTC(), result.Accepted, result.Rejected, result.Duplicates}
+	entry := ingestionEntry{result.File, result.Checksum, receivedAt, result.Accepted, result.Rejected, result.Duplicates}
 	err = json.NewEncoder(f).Encode(entry)
 	return errors.Join(err, f.Close())
 }
