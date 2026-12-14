@@ -29,7 +29,10 @@ services:
     command: ["-f", "/migrations/002-run-stages.sql", "-f", "/migrations/003-generator-requests.sql"]
 
   generator:
-    build: .
+    profiles: [cli]
+    build:
+      context: .
+      target: generator
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -38,6 +41,21 @@ services:
     volumes:
       - ./cdr_output:/output
     command: ["-out-dir", "/output/run-01"]
+
+  generator-service:
+    build:
+      context: .
+      target: generator-service
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      CDR_DATABASE_URL: postgres://cdr:cdr_local@postgres:5432/cdr?sslmode=disable&connect_timeout=5
+    ports:
+      - "127.0.0.1:50051:50051"
+    volumes:
+      - ./cdr_output:/output
+    command: ["-listen", "0.0.0.0:50051", "-out-dir", "/output"]
 
 volumes:
   postgres_data:
