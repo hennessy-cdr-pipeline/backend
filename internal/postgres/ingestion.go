@@ -27,6 +27,10 @@ type IngestedFile struct {
 
 // SaveFile commits one file and restores its original receipt time on recovery.
 func (s *Store) SaveFile(ctx context.Context, runID int64, file *IngestedFile) error {
+	return s.saveFile(ctx, runID, file, 0)
+}
+
+func (s *Store) saveFile(ctx context.Context, runID int64, file *IngestedFile, attempt int) error {
 	var accepted, rejected, duplicates int
 	for _, row := range file.Rows {
 		switch {
@@ -107,6 +111,11 @@ func (s *Store) SaveFile(ctx context.Context, runID int64, file *IngestedFile) e
 			if _, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_rejected"}, []string{"file_id", "row_number", "rejection_reason"}, pgx.CopyFromRows(rejects)); err != nil {
 				return fmt.Errorf("copy rejected: %w", err)
 			}
+		}
+		// Check after COPY so a cancellation during a large file can roll back
+		// that file without blocking the RPC for the duration of the write.
+		if attempt > 0 {
+			return lockMediation(ctx, tx, runID, attempt)
 		}
 		return nil
 	})

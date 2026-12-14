@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package mediation.v1;
+
+option go_package = "github.com/hennessy-cdr-pipeline/backend/proto/mediation/v1;mediationv1";
+
+service MediationService {
+  // Cancel the active mediation attempt. Committed files are retained.
+  rpc StopRun(StopRunRequest) returns (StopRunResponse);
+  // Queue a failed or canceled run for the automatic importer.
+  rpc RetryRun(RetryRunRequest) returns (RetryRunResponse);
+}
+
+message StopRunRequest {
+  int64 run_id = 1;
+}
+
+message StopRunResponse {}
+
+message RetryRunRequest {
+  int64 run_id = 1;
+}
+
+message RetryRunResponse {}
