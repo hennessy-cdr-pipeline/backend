@@ -50,3 +50,28 @@ jobs:
         env:
           CDR_TEST_DATABASE_URL: postgres://cdr:cdr_local@127.0.0.1:5432/cdr?sslmode=disable
         run: go test -mod=readonly -count=1 -v ./...
+
+      - name: Verify the containerized gRPC generator
+        run: |
+          docker compose up --build -d generator-service
+          response=''
+          for attempt in {1..20}; do
+            if response=$(buf curl --schema . --protocol grpc --http2-prior-knowledge --timeout 2s \
+              --data '{"requestId":"ci-compose-smoke","config":{"voiceCount":8,"smsCount":2,"days":30,"clean":true}}' \
+              http://127.0.0.1:50051/generator.v1.GeneratorService/StartRun); then
+              break
+            fi
+            sleep 1
+          done
+          run_id=$(jq -er '.runId | select(test("^[0-9]+$"))' <<< "$response")
+          for attempt in {1..20}; do
+            state=$(docker compose exec -T postgres psql -U cdr -d cdr -At -c \
+              "SELECT status, records_count FROM cdr_run_stages WHERE run_id=$run_id AND stage='generation'")
+            if [[ "$state" == 'succeeded|10' ]]; then
+              jq -e '([.files[].records] | add) == 10' "cdr_output/run-$run_id/manifest.json"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose logs generator-service
+          exit 1
