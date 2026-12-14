@@ -7,6 +7,8 @@ option go_package = "github.com/hennessy-cdr-pipeline/backend/proto/generator/v1
 service GeneratorService {
   rpc StartRun(StartRunRequest) returns (StartRunResponse);
   rpc StopRun(StopRunRequest) returns (StopRunResponse);
+  // Start another attempt of a failed or canceled service run.
+  rpc RetryRun(RetryRunRequest) returns (RetryRunResponse);
 }
 
 message RunConfig {
@@ -34,3 +36,10 @@ message StopRunRequest {
 
 // The response acknowledges cancellation. The final status is stored separately.
 message StopRunResponse {}
+
+message RetryRunRequest {
+  int64 run_id = 1;
+}
+
+// Acknowledges acceptance. Read the generation stage for the final outcome.
+message RetryRunResponse {}

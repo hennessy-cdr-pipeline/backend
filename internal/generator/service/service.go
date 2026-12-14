@@ -18,8 +18,9 @@ import (
 )
 
 type Backend interface {
-	Start(context.Context, string, generator.Config) (runID int64, shouldExecute bool, err error)
-	Execute(context.Context, int64, generator.Config) error
+	Start(context.Context, string, generator.Config) (runID int64, attempt int, err error)
+	Retry(context.Context, int64) (generator.Config, int, error)
+	Execute(context.Context, int64, int, generator.Config) error
 	Status(context.Context, int64) (postgres.Status, error)
 }
 
@@ -62,7 +63,7 @@ func (s *Service) StartRun(ctx context.Context, req *generatorv1.StartRunRequest
 	// Register the worker before another RPC can observe the accepted run.
 	startCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
 	defer cancel()
-	runID, shouldExecute, err := s.backend.Start(startCtx, requestID, cfg)
+	runID, attempt, err := s.backend.Start(startCtx, requestID, cfg)
 	if errors.Is(err, postgres.ErrRequestConflict) {
 		return nil, status.Error(codes.AlreadyExists, err.Error())
 	}
@@ -70,23 +71,62 @@ func (s *Service) StartRun(ctx context.Context, req *generatorv1.StartRunRequest
 		log.Printf("start generation: %v", err)
 		return nil, status.Error(codes.Unavailable, "не удалось зарегистрировать прогон")
 	}
-	if shouldExecute && s.active[runID] == nil {
-		workerCtx, stop := context.WithCancel(s.ctx)
-		s.active[runID] = stop
-		cfg.OutputDir = filepath.Join(s.outputDir, fmt.Sprintf("run-%d", runID))
-		s.workers.Go(func() {
-			defer stop()
-			defer func() {
-				s.mutex.Lock()
-				delete(s.active, runID)
-				s.mutex.Unlock()
-			}()
-			if err := s.backend.Execute(workerCtx, runID, cfg); err != nil {
-				log.Printf("generate run %d: %v", runID, err)
-			}
-		})
+	if attempt > 0 && s.active[runID] == nil {
+		s.launch(runID, attempt, cfg)
 	}
 	return &generatorv1.StartRunResponse{RunId: runID}, nil
+}
+
+func (s *Service) RetryRun(ctx context.Context, req *generatorv1.RetryRunRequest) (*generatorv1.RetryRunResponse, error) {
+	id := req.GetRunId()
+	if id <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "run_id должен быть положительным")
+	}
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	if s.ctx.Err() != nil {
+		return nil, status.Error(codes.Unavailable, "генератор останавливается")
+	}
+	if s.active[id] != nil {
+		return nil, status.Error(codes.FailedPrecondition, "генерация уже выполняется")
+	}
+	// Once accepted, registration and execution outlive the requesting RPC.
+	claimCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	cfg, attempt, err := s.backend.Retry(claimCtx, id)
+	switch {
+	case errors.Is(err, postgres.ErrRunNotFound):
+		return nil, status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, postgres.ErrStageTransition):
+		return nil, status.Error(codes.FailedPrecondition, "повтор генерации недоступен для этого прогона")
+	case err != nil:
+		log.Printf("retry generation %d: %v", id, err)
+		return nil, status.Error(codes.Unavailable, "не удалось повторить генерацию")
+	}
+	s.launch(id, attempt, cfg)
+	return &generatorv1.RetryRunResponse{}, nil
+}
+
+// launch is called with the mutex held so StopRun always sees the new worker.
+func (s *Service) launch(runID int64, attempt int, cfg generator.Config) {
+	cfg.SubscribersPath = s.subscribersPath
+	workerCtx, stop := context.WithCancel(s.ctx)
+	s.active[runID] = stop
+	cfg.OutputDir = filepath.Join(s.outputDir, fmt.Sprintf("run-%d", runID))
+	s.workers.Go(func() {
+		defer stop()
+		defer func() {
+			s.mutex.Lock()
+			delete(s.active, runID)
+			s.mutex.Unlock()
+		}()
+		if err := s.backend.Execute(workerCtx, runID, attempt, cfg); err != nil {
+			log.Printf("generate run %d: %v", runID, err)
+		}
+	})
 }
 
 func (s *Service) StopRun(ctx context.Context, req *generatorv1.StopRunRequest) (*generatorv1.StopRunResponse, error) {

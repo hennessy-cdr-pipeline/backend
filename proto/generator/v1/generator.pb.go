@@ -283,6 +283,87 @@ func (*StopRunResponse) Descriptor() ([]byte, []int) {
 	return file_generator_v1_generator_proto_rawDescGZIP(), []int{4}
 }
 
+type RetryRunRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         int64                  `protobuf:"varint,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetryRunRequest) Reset() {
+	*x = RetryRunRequest{}
+	mi := &file_generator_v1_generator_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetryRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetryRunRequest) ProtoMessage() {}
+
+func (x *RetryRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_generator_v1_generator_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetryRunRequest.ProtoReflect.Descriptor instead.
+func (*RetryRunRequest) Descriptor() ([]byte, []int) {
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *RetryRunRequest) GetRunId() int64 {
+	if x != nil {
+		return x.RunId
+	}
+	return 0
+}
+
+// Acknowledges acceptance. Read the generation stage for the final outcome.
+type RetryRunResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetryRunResponse) Reset() {
+	*x = RetryRunResponse{}
+	mi := &file_generator_v1_generator_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetryRunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetryRunResponse) ProtoMessage() {}
+
+func (x *RetryRunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_generator_v1_generator_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetryRunResponse.ProtoReflect.Descriptor instead.
+func (*RetryRunResponse) Descriptor() ([]byte, []int) {
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{6}
+}
+
 var File_generator_v1_generator_proto protoreflect.FileDescriptor
 
 const file_generator_v1_generator_proto_rawDesc = "" +
@@ -307,10 +388,14 @@ const file_generator_v1_generator_proto_rawDesc = "" +
 	"\x06run_id\x18\x01 \x01(\x03R\x05runId\"'\n" +
 	"\x0eStopRunRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\x03R\x05runId\"\x11\n" +
-	"\x0fStopRunResponse2\xa5\x01\n" +
+	"\x0fStopRunResponse\"(\n" +
+	"\x0fRetryRunRequest\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\x03R\x05runId\"\x12\n" +
+	"\x10RetryRunResponse2\xf0\x01\n" +
 	"\x10GeneratorService\x12I\n" +
 	"\bStartRun\x12\x1d.generator.v1.StartRunRequest\x1a\x1e.generator.v1.StartRunResponse\x12F\n" +
-	"\aStopRun\x12\x1c.generator.v1.StopRunRequest\x1a\x1d.generator.v1.StopRunResponseBIZGgithub.com/hennessy-cdr-pipeline/backend/proto/generator/v1;generatorv1b\x06proto3"
+	"\aStopRun\x12\x1c.generator.v1.StopRunRequest\x1a\x1d.generator.v1.StopRunResponse\x12I\n" +
+	"\bRetryRun\x12\x1d.generator.v1.RetryRunRequest\x1a\x1e.generator.v1.RetryRunResponseBIZGgithub.com/hennessy-cdr-pipeline/backend/proto/generator/v1;generatorv1b\x06proto3"
 
 var (
 	file_generator_v1_generator_proto_rawDescOnce sync.Once
@@ -324,22 +409,26 @@ func file_generator_v1_generator_proto_rawDescGZIP() []byte {
 	return file_generator_v1_generator_proto_rawDescData
 }
 
-var file_generator_v1_generator_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_generator_v1_generator_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_generator_v1_generator_proto_goTypes = []any{
 	(*RunConfig)(nil),        // 0: generator.v1.RunConfig
 	(*StartRunRequest)(nil),  // 1: generator.v1.StartRunRequest
 	(*StartRunResponse)(nil), // 2: generator.v1.StartRunResponse
 	(*StopRunRequest)(nil),   // 3: generator.v1.StopRunRequest
 	(*StopRunResponse)(nil),  // 4: generator.v1.StopRunResponse
+	(*RetryRunRequest)(nil),  // 5: generator.v1.RetryRunRequest
+	(*RetryRunResponse)(nil), // 6: generator.v1.RetryRunResponse
 }
 var file_generator_v1_generator_proto_depIdxs = []int32{
 	0, // 0: generator.v1.StartRunRequest.config:type_name -> generator.v1.RunConfig
 	1, // 1: generator.v1.GeneratorService.StartRun:input_type -> generator.v1.StartRunRequest
 	3, // 2: generator.v1.GeneratorService.StopRun:input_type -> generator.v1.StopRunRequest
-	2, // 3: generator.v1.GeneratorService.StartRun:output_type -> generator.v1.StartRunResponse
-	4, // 4: generator.v1.GeneratorService.StopRun:output_type -> generator.v1.StopRunResponse
-	3, // [3:5] is the sub-list for method output_type
-	1, // [1:3] is the sub-list for method input_type
+	5, // 3: generator.v1.GeneratorService.RetryRun:input_type -> generator.v1.RetryRunRequest
+	2, // 4: generator.v1.GeneratorService.StartRun:output_type -> generator.v1.StartRunResponse
+	4, // 5: generator.v1.GeneratorService.StopRun:output_type -> generator.v1.StopRunResponse
+	6, // 6: generator.v1.GeneratorService.RetryRun:output_type -> generator.v1.RetryRunResponse
+	4, // [4:7] is the sub-list for method output_type
+	1, // [1:4] is the sub-list for method input_type
 	1, // [1:1] is the sub-list for extension type_name
 	1, // [1:1] is the sub-list for extension extendee
 	0, // [0:1] is the sub-list for field type_name
@@ -357,7 +446,7 @@ func file_generator_v1_generator_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_generator_v1_generator_proto_rawDesc), len(file_generator_v1_generator_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -34,39 +34,43 @@ func (s *Store) LockGeneratorService(ctx context.Context) error {
 	return err
 }
 
-func (b ServiceRuns) Start(ctx context.Context, requestID string, cfg generator.Config) (int64, bool, error) {
+// Keep the JSON field names compatible with existing request_config rows.
+type serviceSettings struct {
+	Seed       int64
+	VoiceCount int
+	SMSCount   int
+	Period     *generator.Period
+	Clean      bool
+}
+
+// Start returns the running attempt, or zero for a completed request.
+func (b ServiceRuns) Start(ctx context.Context, requestID string, cfg generator.Config) (int64, int, error) {
 	s, err := Open(ctx, b.DatabaseURL)
 	if err != nil {
-		return 0, false, err
+		return 0, 0, err
 	}
 	defer s.Close(context.Background())
-	settings, err := json.Marshal(struct {
-		Seed       int64
-		VoiceCount int
-		SMSCount   int
-		Period     *generator.Period
-		Clean      bool
-	}{cfg.Seed, cfg.VoiceCount, cfg.SMSCount, cfg.Period, cfg.Clean})
+	settings, err := json.Marshal(serviceSettings{cfg.Seed, cfg.VoiceCount, cfg.SMSCount, cfg.Period, cfg.Clean})
 	if err != nil {
-		return 0, false, err
+		return 0, 0, err
 	}
 	var runID int64
-	shouldExecute := false
+	var attempt int
 	err = pgx.BeginFunc(ctx, s.conn, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `INSERT INTO cdr_generation_runs (seed, request_id, request_config)
             VALUES ($1, $2, $3::jsonb) ON CONFLICT (request_id) DO NOTHING RETURNING id`,
 			cfg.Seed, requestID, settings).Scan(&runID)
 		if err == nil {
-			shouldExecute = true
+			attempt = 1
 			return insertRunStages(ctx, tx, runID, Running, 1)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		var sameSettings bool
-		if err := tx.QueryRow(ctx, `SELECT r.id, r.request_config = $2::jsonb, s.status = 'running'
+		if err := tx.QueryRow(ctx, `SELECT r.id, r.request_config = $2::jsonb, CASE WHEN s.status = 'running' THEN s.attempt ELSE 0 END
             FROM cdr_generation_runs r JOIN cdr_run_stages s ON s.run_id = r.id AND s.stage = 'generation'
-            WHERE r.request_id = $1`, requestID, settings).Scan(&runID, &sameSettings, &shouldExecute); err != nil {
+            WHERE r.request_id = $1`, requestID, settings).Scan(&runID, &sameSettings, &attempt); err != nil {
 			return err
 		}
 		if !sameSettings {
@@ -75,13 +79,66 @@ func (b ServiceRuns) Start(ctx context.Context, requestID string, cfg generator.
 		return nil
 	})
 	if err != nil {
-		return 0, false, err
+		return 0, 0, err
 	}
-	return runID, shouldExecute, nil
+	return runID, attempt, nil
 }
 
-func (b ServiceRuns) Execute(ctx context.Context, runID int64, cfg generator.Config) error {
-	return executeGeneration(ctx, b.DatabaseURL, runID, 1, cfg)
+// Retry claims the stage and restores the original request in one transaction.
+// PostgreSQL rechecks the status after concurrent updates to the same stage.
+func (b ServiceRuns) Retry(ctx context.Context, runID int64) (generator.Config, int, error) {
+	s, err := Open(ctx, b.DatabaseURL)
+	if err != nil {
+		return generator.Config{}, 0, err
+	}
+	defer s.Close(context.Background())
+	var cfg generator.Config
+	var attempt int
+	err = pgx.BeginFunc(ctx, s.conn, func(tx pgx.Tx) error {
+		var settings serviceSettings
+		err := tx.QueryRow(ctx, `UPDATE cdr_run_stages g
+            SET status = 'running', attempt = g.attempt + 1, records_count = 0,
+                files_count = 0, last_error = '', updated_at = now()
+            FROM cdr_generation_runs r
+            WHERE g.run_id = $1 AND g.stage = 'generation' AND g.status IN ('failed', 'canceled')
+              AND r.id = g.run_id AND r.request_id IS NOT NULL AND r.request_config IS NOT NULL
+            RETURNING g.attempt, r.request_config`, runID).Scan(&attempt, &settings)
+		if errors.Is(err, pgx.ErrNoRows) {
+			var exists bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cdr_generation_runs WHERE id=$1)", runID).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				return ErrRunNotFound
+			}
+			return ErrStageTransition
+		}
+		if err != nil {
+			return err
+		}
+		if settings.Period == nil || generator.ValidatePeriod(*settings.Period) != nil || settings.VoiceCount < 0 || settings.SMSCount < 0 {
+			return ErrStageTransition
+		}
+		cfg = generator.Config{
+			Seed: settings.Seed, VoiceCount: settings.VoiceCount, SMSCount: settings.SMSCount,
+			Period: settings.Period, Clean: settings.Clean,
+		}
+		return nil
+	})
+	if err != nil {
+		return generator.Config{}, 0, err
+	}
+	return cfg, attempt, nil
+}
+
+func (b ServiceRuns) Execute(ctx context.Context, runID int64, attempt int, cfg generator.Config) error {
+	if attempt > 1 {
+		if err := generator.ArchiveInterruptedExport(cfg.OutputDir); err != nil {
+			result := StageResult{Status: Failed, LastError: err.Error()}
+			return errors.Join(err, saveFailedGeneration(b.DatabaseURL, runID, attempt, result))
+		}
+	}
+	return executeGeneration(ctx, b.DatabaseURL, runID, attempt, cfg)
 }
 
 func (b ServiceRuns) Status(ctx context.Context, runID int64) (Status, error) {
