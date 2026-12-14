@@ -25,6 +25,11 @@ const bad = "broken,\"wrong, field count\"\r\n"
 
 func writeRun(t *testing.T, w mediation.Importer, id int64, second string) ([]byte, postgres.StageResult) {
 	t.Helper()
+	return writeCSVRun(t, w, id, []string{voice, voice, bad}, []string{second})
+}
+
+func writeCSVRun(t *testing.T, w mediation.Importer, id int64, first, second []string) ([]byte, postgres.StageResult) {
+	t.Helper()
 	dir := filepath.Join(w.Input, fmt.Sprintf("run-%d", id))
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
@@ -35,7 +40,7 @@ func writeRun(t *testing.T, w mediation.Importer, id int64, second string) ([]by
 	for _, f := range []struct {
 		name, body string
 		count      int
-	}{{"a.csv", voice + voice + bad, 3}, {"b.csv", second, 1}} {
+	}{{"a.csv", strings.Join(first, ""), len(first)}, {"b.csv", strings.Join(second, ""), len(second)}} {
 		data := []byte(header + f.body)
 		if err := os.WriteFile(filepath.Join(dir, f.name), data, 0644); err != nil {
 			t.Fatal(err)

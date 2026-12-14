@@ -81,6 +81,10 @@ jobs:
                 WHERE i.run_id = $run_id AND m.stage = 'mediation'
                 GROUP BY m.files_count")
               test "$stored" = t
+              events=$(docker compose exec -T postgres psql -U cdr -d cdr -At -v ON_ERROR_STOP=1 -c "
+                SELECT count(*),sum(source_record_count),sum(partial_records_merged),bool_or(partials_incomplete)
+                FROM cdr_events WHERE run_id=$run_id")
+              test "$events" = '10|10|0|f'
               exit 0
             fi
             sleep 1

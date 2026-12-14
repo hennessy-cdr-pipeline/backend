@@ -142,15 +142,31 @@ GROUP BY c.served_msisdn;
 
 Для старых дублей без связи с исходной записью доступен только счётчик журнала. Проверка M3 с заданным `CDR_TEST_DATABASE_URL` — `go test -count=1 -v ./tests/mediation`. Тест `TestRunDeduplicationPostgres` прерывает импорт между файлами, удаляет уже принятый источник и сверяет число записей, причины отклонений, дубли и сумму длительностей после восстановления и повтора.
 
-Для UDR выбирайте конкретный прогон и проверяйте успешное завершение медиации. Пример для прогона 17.
+### Склейка звонков и данные для Reporting (задача 2, п. 7)
+
+Миграция [006-mediation-events.sql](db/init/006-mediation-events.sql) добавляет представление `cdr_events`. Для существующей БД выполните `docker compose run --rm migrate`. Завершённые прогоны доступны без повторного импорта. Исходные части остаются в `cdr_clean` и файловой выгрузке. Для UDR читайте `cdr_events` и указывайте конкретный `run_id`. В представление попадают только прогоны с `mediation=succeeded`.
+
+- Входящие и исходящие голосовые части собираются по `(run_id, charging_id)` между файлами. Последовательность начинается с 1 и должна иметь вид `FIRST → INTERMEDIATE* → LAST` без пропусков. SMS и записи `NONE` остаются самостоятельными событиями.
+- Время, абонент, направление и сеть берутся из первой доступной части в порядке `sequence_number`. Фильтры отчёта применяются после склейки. Звонок через полночь целиком относится к периоду начала. Причина завершения берётся из завершающего `LAST`. При его отсутствии сохраняется `PARTIAL_RECORD`.
+- Если номера повторяются, для длительности и причины завершения берётся первая запись позиции по `file_id, row_number`. Повтор номера, пропуск, неверный порядок типов или отсутствие начала либо конца дают `partials_incomplete=true`. В длительность отчёта включается доступная сумма, даже если полученный `LAST` указывает на неуспешную попытку.
+- `duration_sec` хранит сумму длительностей события. Для голосовых агрегатов суммируйте `voice_duration_sec`. У полной неуспешной попытки `voice_duration_sec=0` и `failed_attempts=1`. У неполной цепочки всегда `failed_attempts=0`.
+- `source_record_count` считает принятые CDR после дедупликации. ТЗ не задаёт точную формулу `partial_records_merged`. В проекте это количество разных позиций, вошедших в склейку из двух и более частей. Три части дают одно событие, три исходные записи и три объединённые части. Одиночный фрагмент даёт одно событие с флагом неполноты и ноль объединённых частей.
+
+Пример выборки для одного абонента за январь. Для [обеих операций UDR](docs/openapi.yaml) флаг `partials_incomplete` обязателен. Он относится к выбранному периоду и фильтрам, пустая выборка даёт `false`.
 
 ```sql
-SELECT c.*
-FROM cdr_clean c
-JOIN cdr_ingestion i ON i.id = c.file_id
-JOIN cdr_run_stages m ON m.run_id = i.run_id AND m.stage = 'mediation'
-WHERE i.run_id = 17 AND m.status = 'succeeded';
+SELECT count(*) FILTER (WHERE record_type IN ('MOC', 'MTC')) AS voice_events,
+       coalesce(sum(voice_duration_sec), 0) AS voice_seconds,
+       coalesce(sum(failed_attempts), 0) AS failed_attempts,
+       coalesce(sum(source_record_count), 0) AS source_record_count,
+       coalesce(sum(partial_records_merged), 0) AS partial_records_merged,
+       coalesce(bool_or(partials_incomplete), false) AS partials_incomplete
+FROM cdr_events
+WHERE run_id = 17 AND served_msisdn = '79161234567'
+  AND start_time >= '2026-01-01T00:00:00Z' AND start_time < '2026-02-01T00:00:00Z';
 ```
+
+С заданным `CDR_TEST_DATABASE_URL` запустите `go test -count=1 -v ./tests/mediation -run TestMediationEventsPostgres`. Тест проверяет склейку после сбоя, порядок частей, границу месяца, неполные цепочки, независимость прогонов и счётчики.
 
 Команда `go test -count=1 -v ./tests/mediation` проверяет исходные байты, нормализацию и журнал. С `CDR_TEST_DATABASE_URL` также проверяются сохранение первого файла и откат второго при ошибке COPY.
 
@@ -325,4 +341,4 @@ go run ./cmd/mediation \
 
 Справочник абонентов должен содержать колонки `msisdn` и `imsi`. Его путь задаётся флагом `-subscribers`; каталоги результатов можно изменить флагами `-accepted-dir` и `-rejected-dir`.
 
-Склейка partial-записей, REST API и формирование UDR остаются отдельными задачами.
+Формирование ответа UDR и REST API относятся к Reporting.
