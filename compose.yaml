@@ -26,7 +26,20 @@ services:
     volumes:
       - ./db/init:/migrations:ro
     entrypoint: ["psql", "-h", "postgres", "-U", "cdr", "-d", "cdr", "-v", "ON_ERROR_STOP=1"]
-    command: ["-f", "/migrations/002-run-stages.sql", "-f", "/migrations/003-generator-requests.sql", "-f", "/migrations/004-mediation-storage.sql", "-f", "/migrations/005-mediation-deduplication.sql", "-f", "/migrations/006-mediation-events.sql"]
+    command: ["-f", "/migrations/002-run-stages.sql", "-f", "/migrations/003-generator-requests.sql", "-f", "/migrations/004-mediation-storage.sql", "-f", "/migrations/005-mediation-deduplication.sql", "-f", "/migrations/006-mediation-events.sql", "-f", "/migrations/007-run-subscribers.sql"]
+
+  reporting:
+    build:
+      context: .
+      target: reporting
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      CDR_DATABASE_URL: postgres://cdr:cdr_local@postgres:5432/cdr?sslmode=disable&connect_timeout=5
+    ports:
+      - "127.0.0.1:${CDR_REPORTING_PORT:-8090}:8090"
+    command: ["-listen", "0.0.0.0:8090"]
 
   reference-test:
     profiles: [test]

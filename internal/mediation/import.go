@@ -77,9 +77,14 @@ func (w Importer) tryRun(ctx context.Context, db *postgres.Store, id int64) erro
 		return err
 	}
 	active := postgres.MediationAttempt{Store: db, RunID: id, Attempt: attempt}
-	err = w.processRun(ctx, id, manifest, counts, active, func(publish func() error) error {
-		return active.Complete(ctx, counts, publish)
+	subs, err := active.RunSubscribers(ctx, func() (map[string]postgres.Subscriber, error) {
+		return loadSubscribers(w.Subscribers)
 	})
+	if err == nil {
+		err = w.processRun(ctx, id, manifest, counts, active, subs, func(publish func() error) error {
+			return active.Complete(ctx, counts, publish)
+		})
+	}
 	if err == nil || errors.Is(err, postgres.ErrStageTransition) {
 		// A user cancellation has already been persisted by StopRun.
 		return nil
@@ -113,10 +118,14 @@ func readRegular(path string) ([]byte, error) {
 // ProcessRun builds a complete run beside its destination. Never expose a partial journal
 // or reuse a partially written clean directory on retry.
 func (w Importer) ProcessRun(ctx context.Context, id int64, manifest []byte, counts postgres.StageResult, store FileStore) error {
-	return w.processRun(ctx, id, manifest, counts, store, func(publish func() error) error { return publish() })
+	subs, err := loadSubscribers(w.Subscribers)
+	if err != nil {
+		return err
+	}
+	return w.processRun(ctx, id, manifest, counts, store, subs, func(publish func() error) error { return publish() })
 }
 
-func (w Importer) processRun(ctx context.Context, id int64, manifest []byte, counts postgres.StageResult, store FileStore, complete func(func() error) error) error {
+func (w Importer) processRun(ctx context.Context, id int64, manifest []byte, counts postgres.StageResult, store FileStore, subs map[string]postgres.Subscriber, complete func(func() error) error) error {
 	name := fmt.Sprintf("run-%d", id)
 	var m struct {
 		Files []manifestFile `json:"files"`
@@ -181,7 +190,7 @@ func (w Importer) processRun(ctx context.Context, id int64, manifest []byte, cou
 			return err
 		}
 		file := postgres.IngestedFile{Name: f.Name, SHA256: f.SHA256, ReceivedAt: time.Now().UTC().Truncate(time.Microsecond)}
-		r, err := processCSV(f.Name, data, opts, known, &file)
+		r, err := processCSV(f.Name, data, opts, subs, known, &file)
 		if err != nil {
 			return fmt.Errorf("%s: %w", f.Name, err)
 		}
