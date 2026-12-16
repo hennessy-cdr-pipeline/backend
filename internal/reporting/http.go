@@ -57,7 +57,8 @@ func parsePeriod(v url.Values) (Period, error) {
 	return Period{From: &from, To: &to}, nil
 }
 
-func parseQuery(number, raw string) (Query, error) {
+// ParseQuery validates a subscriber number and the raw query of a UDR request.
+func ParseQuery(number, raw string) (Query, error) {
 	if !numberPattern.MatchString(number) {
 		return Query{}, errors.New("invalid msisdn")
 	}
@@ -126,7 +127,7 @@ func Handler(db *pgxpool.Pool) http.Handler {
 		fail := func(status int, code, message string) {
 			respond(w, status, map[string]string{"code": code, "message": message})
 		}
-		q, err := parseQuery(r.PathValue("msisdn"), r.URL.RawQuery)
+		q, err := ParseQuery(r.PathValue("msisdn"), r.URL.RawQuery)
 		if err != nil {
 			fail(http.StatusBadRequest, "INVALID_REQUEST", err.Error())
 			return

@@ -167,7 +167,7 @@ func normalizeValidate(r map[string]string, subs map[string]postgres.Subscriber)
 	}
 	roaming := r["roaming_flag"]
 	if roaming == "" {
-		roaming = strconv.FormatBool(r["mcc"] != sub.MCC || r["mnc"] != sub.MNC)
+		roaming = strconv.FormatBool(r["mcc"] != "250" || r["mnc"] != "01")
 	} else {
 		b, err := strconv.ParseBool(roaming)
 		if err != nil {

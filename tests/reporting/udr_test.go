@@ -1,4 +1,4 @@
-package mediation_test
+package reporting_test
 
 import (
 	"encoding/json"
@@ -8,18 +8,12 @@ import (
 	"testing"
 
 	"github.com/hennessy-cdr-pipeline/backend/internal/reporting"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Exercise the actual CSV importer, event view and HTTP response together.
 func TestSubscriberUDRPostgres(t *testing.T) {
-	f := setupEvents(t)
-	pool, err := pgxpool.New(f.ctx, f.url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	h := reporting.Handler(pool)
+	f := setupReports(t)
+	h := reporting.Handler(f.pool)
 	get := func(path string, status int) string {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -32,9 +26,9 @@ func TestSubscriberUDRPostgres(t *testing.T) {
 	get("/health", 200)
 	const endpoint = "/api/v1/udr/79161234567?"
 	const window = "from=2026-02-01T02:59:50%2B03:00&to=2026-02-01T00:00:00Z"
-	pendingRun := func(a, b []string) string {
+	pendingRun := func(files ...string) string {
 		t.Helper()
-		id := f.create(42, a, b)
+		id := f.createRun(t, files...)
 		param := fmt.Sprintf("run_id=%d", id)
 		get(endpoint+param, 409)
 		return param
@@ -46,16 +40,8 @@ func TestSubscriberUDRPostgres(t *testing.T) {
 		}
 	}
 
-	first := cdr("record_id", "a", "charging_id", "call", "partial_type", "FIRST", "duration_sec", "10", "cause_for_term", "PARTIAL_RECORD",
-		"start_time", "2026-01-31T23:59:50Z", "ingest_time", "2026-02-01T05:59:50Z", "roaming_flag", "true", "partner_plmn", "26201")
-	last := cdr("record_id", "b", "charging_id", "call", "partial_type", "LAST", "sequence_number", "2", "duration_sec", "20",
-		"start_time", "2026-02-01T00:00:00Z", "ingest_time", "2026-02-01T06:00:01Z")
-	failed := cdr("record_id", "c", "charging_id", "call", "record_type", "MTC", "called_number", "79161234567",
-		"start_time", "2026-01-31T23:59:51Z", "duration_sec", "7", "cause_for_term", "UNSUCCESSFUL_ATTEMPT")
-	sms := cdr("record_id", "d", "record_type", "SMS_MT", "called_number", "79161234567", "duration_sec", "0",
-		"start_time", "2026-01-31T23:59:52Z", "roaming_flag", "true", "partner_plmn", "234-10")
-	outside := cdr("record_id", "e", "record_type", "SMS_MO", "duration_sec", "0", "start_time", "2026-02-01T00:00:00Z")
-	run := pendingRun([]string{last, failed, sms}, []string{first, last, last, outside, outside})
+	run := pendingRun("events.csv", "replay.csv")
+	get(endpoint, 409)
 	mediate()
 	raw := get(endpoint+run+"&"+window, 200)
 	want := `{"msisdn":"79161234567","period":{"from":"2026-01-31T23:59:50Z","to":"2026-02-01T00:00:00Z"},
@@ -67,7 +53,7 @@ func TestSubscriberUDRPostgres(t *testing.T) {
 	if json.Unmarshal([]byte(raw), &gotJSON) != nil || json.Unmarshal([]byte(want), &wantJSON) != nil || !reflect.DeepEqual(gotJSON, wantJSON) {
 		t.Fatalf("got %s, want %s", raw, want)
 	}
-	other := pendingRun([]string{first}, []string{outside})
+	other := pendingRun("partial.csv")
 	if got := get(endpoint+window, 200); got != raw {
 		t.Fatalf("pending mediation changed the default report: %s", got)
 	}
@@ -93,6 +79,13 @@ func TestSubscriberUDRPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		return u
+	}
+	// The subscriber's PLMN is 250/02. Missing flags still use 250/01 as
+	// the baseline, and an explicit false must survive on network 262/01.
+	u := report("/api/v1/udr/79161234568?" + run)
+	if u.HomePLMN != (reporting.PLMN{MCC: "250", MNC: "02"}) || u.SourceRecordCount != 3 ||
+		u.Roaming.Events != 1 || u.Roaming.DurationSec != 15 || !reflect.DeepEqual(u.Roaming.PartnerPLMNs, []string{"250-02"}) {
+		t.Fatalf("unexpected roaming in subscriber report: %+v", u)
 	}
 	if u := report(endpoint + other + "&" + window); !u.PartialsIncomplete || u.Voice.Outgoing.DurationSec != 10 || u.DuplicatesSkipped != 0 || u.Voice.FailedAttempts != 0 {
 		t.Fatalf("other run: %+v", u)

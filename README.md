@@ -396,7 +396,11 @@ curl -fsS http://127.0.0.1:8090/health
 docker compose exec postgres psql -U cdr -d cdr -c "SELECT run_id FROM cdr_run_stages WHERE stage='mediation' AND status='succeeded' ORDER BY run_id DESC"
 ```
 
-Переменная `CDR_REPORTING_PORT` меняет порт на хосте. Без Docker после миграций задайте `CDR_DATABASE_URL` и запустите `go run ./cmd/reporting -listen 127.0.0.1:8090`. Проверка `GET /health` возвращает 200 при доступной БД и 503 при ошибке соединения.
+При запуске Reporting заполняет [`reporting.Config`](internal/reporting/config.go) из переменных окружения и флага `-listen`. Адрес HTTP-сервера и строка подключения к PostgreSQL обязательны.
+
+Docker Compose передаёт сервису флаг `-listen 0.0.0.0:8090` внутри контейнера. На хосте сервис по умолчанию доступен по адресу `127.0.0.1:8090`. Переменная `CDR_REPORTING_PORT` меняет порт на хосте.
+
+Без Docker после миграций задайте `CDR_DATABASE_URL` и запустите `CDR_REPORTING_LISTEN=127.0.0.1:8090 go run ./cmd/reporting`. Флаг `-listen` имеет приоритет над переменной окружения. Если адрес не задан ни одним способом, сервис завершится с ошибкой. Проверка `GET /health` возвращает 200 при доступной БД и 503 при ошибке соединения.
 
 Без `run_id` Reporting выбирает последний успешный прогон. Например, запрос за апрель по UTC выглядит так
 
@@ -422,4 +426,4 @@ curl -fsS --get 'http://127.0.0.1:8090/api/v1/udr/79161234567' \
 - При автоматическом импорте медиация сохраняет справочник в `cdr_run_subscribers` один раз для всего прогона и его повторных попыток. Для двухколоночных справочников используется домашняя сеть 250/01. Миграция 007 восстанавливает для прежних успешных прогонов только номера из `cdr_clean` с домашней сетью 250/01. Для полного справочника создайте новый прогон.
 - Контракт приведён в [OpenAPI](docs/openapi.yaml). Общий отчёт всех абонентов за месяц в эту реализацию не входит.
 
-С настроенной `CDR_TEST_DATABASE_URL` и миграциями выполните `go test -count=1 -v ./internal/reporting ./tests/mediation -run 'TestReportRunSelection|TestInvalidReportRequests|TestSubscriberUDRPostgres'`. Интеграционный тест проходит от CSV до HTTP, сверяет весь JSON, границы месяца, дубли частей, изоляцию прогонов и выбор последнего успешного прогона.
+Для проверки Reporting выполните `go test -count=1 -v ./tests/reporting`. Тесты конфигурации и HTTP-параметров работают без БД. Для интеграционного теста `TestSubscriberUDRPostgres` примените миграции к тестовой БД и задайте `CDR_TEST_DATABASE_URL`. Тест проходит от CSV до HTTP, сверяет весь JSON, границы месяца, дубли частей, изоляцию прогонов и выбор последнего успешного прогона.
