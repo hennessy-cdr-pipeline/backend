@@ -6,9 +6,19 @@ import (
 	"testing"
 )
 
+func TestReportRunSelection(t *testing.T) {
+	for raw, want := range map[string]int64{"": 0, "month=2026-01": 0, "run_id=17": 17} {
+		q, err := parseQuery("79161234567", raw)
+		if err != nil || q.RunID != want {
+			t.Errorf("%q: got run %d, err %v, want %d", raw, q.RunID, err, want)
+		}
+	}
+}
+
 func TestInvalidReportRequests(t *testing.T) {
 	h := Handler(nil)
-	for _, q := range []string{"", "run_id=-1", "run_id=0", "run_id=1&run_id=2",
+	for _, q := range []string{"run_id=", "run_id=abc", "run_id=-1", "run_id=0", "run_id=1&run_id=2",
+		"run_id=9223372036854775808", "month=bad",
 		"run_id=1&month=2026-13", "run_id=1&month=2026-01&to=2026-01-03T00:00:00Z",
 		"run_id=1&from=2026-01-01T00:00:00Z", "run_id=1&to=2026-01-01T00:00:00Z",
 		"run_id=1&from=2026-01-01T00:00:00&to=2026-02-01T00:00:00Z",

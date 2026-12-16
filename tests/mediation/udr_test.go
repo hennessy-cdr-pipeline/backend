@@ -31,16 +31,19 @@ func TestSubscriberUDRPostgres(t *testing.T) {
 	}
 	get("/health", 200)
 	const endpoint = "/api/v1/udr/79161234567?"
-	const window = "&from=2026-02-01T02:59:50%2B03:00&to=2026-02-01T00:00:00Z"
-	create := func(a, b []string) string {
+	const window = "from=2026-02-01T02:59:50%2B03:00&to=2026-02-01T00:00:00Z"
+	pendingRun := func(a, b []string) string {
 		t.Helper()
 		id := f.create(42, a, b)
 		param := fmt.Sprintf("run_id=%d", id)
 		get(endpoint+param, 409)
+		return param
+	}
+	mediate := func() {
+		t.Helper()
 		if err := f.importer.Scan(f.ctx, f.url); err != nil {
 			t.Fatal(err)
 		}
-		return param
 	}
 
 	first := cdr("record_id", "a", "charging_id", "call", "partial_type", "FIRST", "duration_sec", "10", "cause_for_term", "PARTIAL_RECORD",
@@ -52,8 +55,9 @@ func TestSubscriberUDRPostgres(t *testing.T) {
 	sms := cdr("record_id", "d", "record_type", "SMS_MT", "called_number", "79161234567", "duration_sec", "0",
 		"start_time", "2026-01-31T23:59:52Z", "roaming_flag", "true", "partner_plmn", "234-10")
 	outside := cdr("record_id", "e", "record_type", "SMS_MO", "duration_sec", "0", "start_time", "2026-02-01T00:00:00Z")
-	run := create([]string{last, failed, sms}, []string{first, last, last, outside, outside})
-	raw := get(endpoint+run+window, 200)
+	run := pendingRun([]string{last, failed, sms}, []string{first, last, last, outside, outside})
+	mediate()
+	raw := get(endpoint+run+"&"+window, 200)
 	want := `{"msisdn":"79161234567","period":{"from":"2026-01-31T23:59:50Z","to":"2026-02-01T00:00:00Z"},
 	"home_plmn":{"mcc":"250","mnc":"01"},
 	"voice":{"incoming":{"events":1,"duration_sec":0},"outgoing":{"events":1,"duration_sec":30},"failed_attempts":1},
@@ -63,8 +67,23 @@ func TestSubscriberUDRPostgres(t *testing.T) {
 	if json.Unmarshal([]byte(raw), &gotJSON) != nil || json.Unmarshal([]byte(want), &wantJSON) != nil || !reflect.DeepEqual(gotJSON, wantJSON) {
 		t.Fatalf("got %s, want %s", raw, want)
 	}
-	other := create([]string{first}, []string{outside})
-	if after := get(endpoint+run+window, 200); after != raw {
+	other := pendingRun([]string{first}, []string{outside})
+	if got := get(endpoint+window, 200); got != raw {
+		t.Fatalf("pending mediation changed the default report: %s", got)
+	}
+	mediate()
+	for _, filter := range []string{"", "month=2026-02", window} {
+		got := get(endpoint+filter, 200)
+		explicit := endpoint + other
+		if filter != "" {
+			explicit += "&" + filter
+		}
+		want := get(explicit, 200)
+		if got != want {
+			t.Fatalf("default report for %q: got %s, want %s", filter, got, want)
+		}
+	}
+	if after := get(endpoint+run+"&"+window, 200); after != raw {
 		t.Fatalf("another run changed the report: %s", after)
 	}
 	report := func(path string) reporting.UDR {
@@ -75,7 +94,7 @@ func TestSubscriberUDRPostgres(t *testing.T) {
 		}
 		return u
 	}
-	if u := report(endpoint + other + window); !u.PartialsIncomplete || u.Voice.Outgoing.DurationSec != 10 || u.DuplicatesSkipped != 0 || u.Voice.FailedAttempts != 0 {
+	if u := report(endpoint + other + "&" + window); !u.PartialsIncomplete || u.Voice.Outgoing.DurationSec != 10 || u.DuplicatesSkipped != 0 || u.Voice.FailedAttempts != 0 {
 		t.Fatalf("other run: %+v", u)
 	}
 	if u := report(endpoint + run + "&month=2026-02"); u.SMS.Outgoing != 1 || u.SourceRecordCount != 1 || u.DuplicatesSkipped != 1 || u.LateRecordsIncluded != 0 {

@@ -75,11 +75,14 @@ func parseQuery(number, raw string) (Query, error) {
 			return Query{}, errors.New(name + " must have one non-empty value")
 		}
 	}
-	id, err := strconv.ParseUint(v.Get("run_id"), 10, 63)
-	if err != nil || id == 0 {
-		return Query{}, errors.New("run_id must be a positive integer")
+	q := Query{MSISDN: number, Service: v.Get("type"), Direction: v.Get("direction")}
+	if v.Has("run_id") {
+		id, err := strconv.ParseUint(v.Get("run_id"), 10, 63)
+		if err != nil || id == 0 {
+			return Query{}, errors.New("run_id must be a positive integer")
+		}
+		q.RunID = int64(id)
 	}
-	q := Query{MSISDN: number, RunID: int64(id), Service: v.Get("type"), Direction: v.Get("direction")}
 	if q.Service != "" && q.Service != "voice" && q.Service != "sms" {
 		return Query{}, errors.New("type must be voice or sms")
 	}
@@ -136,7 +139,7 @@ func Handler(db *pgxpool.Pool) http.Handler {
 			respond(w, http.StatusOK, report)
 		case errors.Is(err, ErrRunNotFound), errors.Is(err, ErrSubscriberNotFound):
 			fail(http.StatusNotFound, "NOT_FOUND", err.Error())
-		case errors.Is(err, ErrRunNotReady):
+		case errors.Is(err, ErrRunNotReady), errors.Is(err, ErrNoSuccessfulRun):
 			fail(http.StatusConflict, "INVALID_STATE", err.Error())
 		default:
 			log.Printf("read UDR for run %d: %v", q.RunID, err)

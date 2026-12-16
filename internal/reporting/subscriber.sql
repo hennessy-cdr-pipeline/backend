@@ -1,6 +1,19 @@
+-- Resolve one run before applying subscriber and period filters. Keep an
+-- explicitly requested unfinished run so the caller can distinguish 409 from 404.
+WITH report_run AS (
+    SELECT r.id, count(s.stage) = 2 AS ready
+    FROM cdr_generation_runs r
+    LEFT JOIN cdr_run_stages s ON s.run_id = r.id
+        AND s.stage IN ('generation', 'mediation') AND s.status = 'succeeded'
+    WHERE $1::bigint = 0 OR r.id = $1
+    GROUP BY r.id
+    HAVING $1 <> 0 OR count(s.stage) = 2
+    ORDER BY r.id DESC
+    LIMIT 1
+),
 -- Map a duplicate of any fragment to the same leading record as cdr_events.
 -- Count duplicates before joining so they never multiply event durations.
-WITH duplicate_events AS (
+duplicate_events AS (
     SELECT CASE WHEN c.partial_type <> 'NONE' AND c.record_type IN ('MOC','MTC')
            THEN (SELECT first_part.record_id FROM cdr_clean first_part
                  WHERE first_part.run_id = c.run_id AND first_part.charging_id = c.charging_id
@@ -10,13 +23,13 @@ WITH duplicate_events AS (
     FROM cdr_raw d
     JOIN cdr_ingestion i ON i.id = d.file_id
     JOIN cdr_clean c ON c.run_id = i.run_id AND c.record_id = d.duplicate_record_id
-    WHERE i.run_id = $1 AND d.duplicate_record_id IS NOT NULL
+    WHERE i.run_id = (SELECT id FROM report_run) AND d.duplicate_record_id IS NOT NULL
     GROUP BY 1
 ), selected AS (
     SELECT e.*, d.skipped, overlay(e.partner_plmn placing '-' from 4 for 0) AS partner
     FROM cdr_events e
     LEFT JOIN duplicate_events d ON d.event_id = e.record_id
-    WHERE e.run_id = $1 AND e.served_msisdn = $2
+    WHERE e.run_id = (SELECT id FROM report_run) AND e.served_msisdn = $2
       AND ($3::timestamptz IS NULL OR e.start_time >= $3)
       AND ($4::timestamptz IS NULL OR e.start_time < $4)
       AND ($5::text = '' OR $5 = CASE WHEN e.record_type IN ('MOC','MTC') THEN 'voice' ELSE 'sms' END)
@@ -38,10 +51,7 @@ WITH duplicate_events AS (
            coalesce(sum(late_records_included),0)
     FROM selected
 )
-SELECT (SELECT count(*)=2 FROM cdr_run_stages
-        WHERE run_id=r.id AND stage IN ('generation','mediation') AND status='succeeded'),
-       coalesce(s.mcc,''), coalesce(s.mnc,''), totals.*
-FROM cdr_generation_runs r
+SELECT r.ready, coalesce(s.mcc,''), coalesce(s.mnc,''), totals.*
+FROM report_run r
 LEFT JOIN cdr_run_subscribers s ON s.run_id=r.id AND s.msisdn=$2
 CROSS JOIN totals
-WHERE r.id=$1

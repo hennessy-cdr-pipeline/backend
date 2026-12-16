@@ -57,7 +57,7 @@ type UDR struct {
 }
 
 type Query struct {
-	RunID     int64
+	RunID     int64 // Zero selects the highest run ID with both stages succeeded.
 	MSISDN    string
 	Period    Period
 	Service   string
@@ -69,6 +69,7 @@ var (
 	ErrRunNotFound        = errors.New("run not found")
 	ErrSubscriberNotFound = errors.New("subscriber not found in run")
 	ErrRunNotReady        = errors.New("run has not succeeded")
+	ErrNoSuccessfulRun    = errors.New("no run has completed generation and mediation successfully")
 )
 
 //go:embed subscriber.sql
@@ -98,6 +99,8 @@ func SubscriberUDR(ctx context.Context, db *pgxpool.Pool, q Query) (UDR, error) 
 		&u.SourceRecordCount, &u.DuplicatesSkipped, &u.PartialRecordsMerged,
 		&u.PartialsIncomplete, &u.LateRecordsIncluded)
 	switch {
+	case errors.Is(err, pgx.ErrNoRows) && q.RunID == 0:
+		return UDR{}, ErrNoSuccessfulRun
 	case errors.Is(err, pgx.ErrNoRows):
 		return UDR{}, ErrRunNotFound
 	case err != nil:
