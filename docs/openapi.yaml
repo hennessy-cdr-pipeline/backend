@@ -210,6 +210,7 @@ paths:
         Возвращает агрегированные данные по каждому абоненту.
         Источник данных — исключительно база данных.
       parameters:
+        - $ref: '#/components/parameters/ReportRun'
         - name: month
           in: query
           required: true
@@ -229,6 +230,10 @@ paths:
                 $ref: '#/components/schemas/UdrList'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -247,7 +252,10 @@ paths:
         - за всё время, если период не указан.
 
         Параметр month нельзя совмещать с from и to.
-        Начало периода включительно, конец — исключительно.
+        Указывайте from и to вместе в RFC 3339 с часовым поясом, from < to.
+        Начало периода включительно, конец — исключительно. Месяц и границы
+        ответа определяются в UTC. Без ограничений обе границы в ответе null.
+        У известного абонента без событий счётчики равны нулю.
 
         Агрегация производится по услуге, направлению и роумингу.
         Учитываются количество событий, длительность и неуспешные
@@ -256,6 +264,7 @@ paths:
         Аудит-поля заполняются согласно правилам обработки UDR.
         Источник данных — исключительно база данных.
       parameters:
+        - $ref: '#/components/parameters/ReportRun'
         - name: month
           in: query
           schema:
@@ -289,6 +298,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -352,6 +363,24 @@ paths:
 
 components:
   parameters:
+    ReportRun:
+      name: run_id
+      in: query
+      required: false
+      description: |
+        Без run_id выбирается прогон с наибольшим ID среди тех, где generation
+        и mediation имеют статус succeeded. Если таких прогонов нет, ответ 409.
+        Явный run_id выбирает только указанный прогон. Неизвестный ID даёт 404,
+        прогон без двух успешных этапов даёт 409. Пустое, повторное или
+        некорректное значение даёт 400.
+        Прогон выбирается до фильтрации по абоненту, периоду и услугам.
+        За всё время означает все события только этого прогона.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 17
+
     RunId:
       name: run_id
       in: path

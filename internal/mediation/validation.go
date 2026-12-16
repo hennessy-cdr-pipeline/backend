@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hennessy-cdr-pipeline/backend/internal/postgres"
 )
 
 var (
@@ -23,7 +25,7 @@ var validTypes = map[string]bool{"MOC": true, "MTC": true, "SMS_MO": true, "SMS_
 var validCauses = map[string]bool{"NORMAL_RELEASE": true, "UNSUCCESSFUL_ATTEMPT": true, "ABNORMAL_RELEASE": true, "PARTIAL_RECORD": true}
 var validPartialTypes = map[string]bool{"NONE": true, "FIRST": true, "INTERMEDIATE": true, "LAST": true}
 
-func loadSubscribers(path string) (map[string]string, error) {
+func loadSubscribers(path string) (map[string]postgres.Subscriber, error) {
 	if path == "" {
 		return nil, fmt.Errorf("subscriber reference path is required")
 	}
@@ -51,7 +53,9 @@ func loadSubscribers(path string) (map[string]string, error) {
 	if !mok || !iok {
 		return nil, fmt.Errorf("subscriber reference must contain msisdn and imsi columns")
 	}
-	subs := map[string]string{}
+	mcc, hasMCC := idx["mcc"]
+	mnc, hasMNC := idx["mnc"]
+	subs := map[string]postgres.Subscriber{}
 	for n := 2; ; n++ {
 		row, err := r.Read()
 		if errors.Is(err, io.EOF) {
@@ -71,15 +75,25 @@ func loadSubscribers(path string) (map[string]string, error) {
 		if imsi == "" {
 			return nil, fmt.Errorf("subscriber reference row %d has empty imsi", n)
 		}
-		if old, ok := subs[msisdn]; ok && old != imsi {
-			return nil, fmt.Errorf("subscriber reference row %d has conflicting imsi", n)
+		sub := postgres.Subscriber{IMSI: imsi, MCC: "250", MNC: "01"}
+		if hasMCC || hasMNC {
+			if !hasMCC || !hasMNC || mcc >= len(row) || mnc >= len(row) {
+				return nil, fmt.Errorf("subscriber reference row %d has missing home PLMN", n)
+			}
+			sub.MCC, sub.MNC = strings.TrimSpace(row[mcc]), strings.TrimSpace(row[mnc])
+			if !mccPattern.MatchString(sub.MCC) || !mncPattern.MatchString(sub.MNC) {
+				return nil, fmt.Errorf("subscriber reference row %d has invalid home PLMN", n)
+			}
 		}
-		subs[msisdn] = imsi
+		if old, ok := subs[msisdn]; ok && old != sub {
+			return nil, fmt.Errorf("subscriber reference row %d has conflicting subscriber data", n)
+		}
+		subs[msisdn] = sub
 	}
 	return subs, nil
 }
 
-func normalizeValidate(r map[string]string, subs map[string]string) string {
+func normalizeValidate(r map[string]string, subs map[string]postgres.Subscriber) string {
 	for _, key := range columns {
 		if key == "partner_plmn" || key == "roaming_flag" {
 			continue
@@ -133,9 +147,10 @@ func normalizeValidate(r map[string]string, subs map[string]string) string {
 	} else if r["called_number"] != r["served_msisdn"] {
 		return "called_number must equal served_msisdn for MT record"
 	}
-	if imsi, ok := subs[r["served_msisdn"]]; !ok {
+	sub, ok := subs[r["served_msisdn"]]
+	if !ok {
 		return "unknown served_msisdn"
-	} else if imsi != r["served_imsi"] {
+	} else if sub.IMSI != r["served_imsi"] {
 		return "served_imsi does not match subscriber reference"
 	}
 	if !mccPattern.MatchString(r["mcc"]) {

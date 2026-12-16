@@ -38,3 +38,41 @@ func (s *Store) ClaimMediation(ctx context.Context, id int64) (attempt int, gene
 	}
 	return
 }
+
+// Subscriber is the reference data needed for validation and UDR.
+type Subscriber struct {
+	IMSI, MCC, MNC string
+}
+
+// RunSubscribers pins the same directory for all files and retries of a run.
+// ClaimMediation holds the run lock and COPY publishes all rows atomically.
+func (a MediationAttempt) RunSubscribers(ctx context.Context, load func() (map[string]Subscriber, error)) (map[string]Subscriber, error) {
+	rows, err := a.conn.Query(ctx, "SELECT msisdn, imsi, mcc, mnc FROM cdr_run_subscribers WHERE run_id=$1", a.RunID)
+	if err != nil {
+		return nil, err
+	}
+	subs := make(map[string]Subscriber)
+	defer rows.Close()
+	for rows.Next() {
+		var number string
+		var sub Subscriber
+		if err := rows.Scan(&number, &sub.IMSI, &sub.MCC, &sub.MNC); err != nil {
+			return nil, err
+		}
+		subs[number] = sub
+	}
+	if err := rows.Err(); err != nil || len(subs) > 0 {
+		return subs, err
+	}
+	subs, err = load()
+	if err != nil {
+		return nil, err
+	}
+	values := make([][]any, 0, len(subs))
+	for number, sub := range subs {
+		values = append(values, []any{a.RunID, number, sub.IMSI, sub.MCC, sub.MNC})
+	}
+	_, err = a.conn.CopyFrom(ctx, pgx.Identifier{"cdr_run_subscribers"},
+		[]string{"run_id", "msisdn", "imsi", "mcc", "mnc"}, pgx.CopyFromRows(values))
+	return subs, err
+}

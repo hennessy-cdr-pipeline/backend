@@ -3,6 +3,11 @@ WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 
+FROM golang:1.27.4-alpine AS build-reporting
+RUN --mount=type=bind,target=/src --mount=type=tmpfs,target=/tmp \
+    cd /src && CGO_ENABLED=0 GOCACHE=/tmp/cache GOMODCACHE=/tmp/modules \
+    go build -mod=readonly -trimpath -o /reporting ./cmd/reporting
+
 FROM go-deps AS build
 COPY cmd/generator ./cmd/generator
 COPY cmd/generator-service ./cmd/generator-service
@@ -30,6 +35,11 @@ COPY --from=go-deps /app/go.mod /app/go.sum ./
 USER postgres
 RUN go mod verify
 ENTRYPOINT ["/bin/sh", "-ec"]
+
+FROM alpine:3.24 AS reporting
+COPY --from=build-reporting /reporting /app/reporting
+USER 65532:65532
+ENTRYPOINT ["/app/reporting"]
 
 FROM alpine:3.24 AS runtime
 WORKDIR /app

@@ -77,11 +77,15 @@ func ProcessFile(path string, opts Options) (Result, error) {
 			opts.RejectedDir = filepath.Join(opts.RejectedDir, run)
 		}
 	}
-	return processCSV(result.File, data, opts, nil, nil)
+	subs, err := loadSubscribers(opts.SubscribersPath)
+	if err != nil {
+		return result, err
+	}
+	return processCSV(result.File, data, opts, subs, nil, nil)
 }
 
 // Automatic imports share the record index only within one run.
-func processCSV(name string, data []byte, opts Options, knownRecords map[string]string, file *postgres.IngestedFile) (Result, error) {
+func processCSV(name string, data []byte, opts Options, subs map[string]postgres.Subscriber, knownRecords map[string]string, file *postgres.IngestedFile) (Result, error) {
 	result := Result{File: name}
 	sum := sha256.Sum256(data)
 	result.Checksum = hex.EncodeToString(sum[:])
@@ -90,10 +94,6 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 			return result, errors.New("SHA-256 mismatch")
 		}
 		file.SHA256 = result.Checksum
-	}
-	subs, err := loadSubscribers(opts.SubscribersPath)
-	if err != nil {
-		return result, err
 	}
 	if err := os.MkdirAll(opts.AcceptedDir, 0o755); err != nil {
 		return result, err
@@ -107,6 +107,7 @@ func processCSV(name string, data []byte, opts Options, knownRecords map[string]
 		return result, nil
 	}
 	if knownRecords == nil {
+		var err error
 		knownRecords, err = loadAcceptedRecords(opts.AcceptedDir)
 		if err != nil {
 			return result, err
