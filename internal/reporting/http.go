@@ -59,12 +59,16 @@ func parsePeriod(v url.Values) (Period, error) {
 
 // ParseQuery validates a subscriber number and the raw query of a UDR request.
 func ParseQuery(number, raw string) (Query, error) {
-	if !numberPattern.MatchString(number) {
+	if number != "" && !numberPattern.MatchString(number) {
 		return Query{}, errors.New("invalid msisdn")
 	}
 	v, err := url.ParseQuery(raw)
 	if err != nil {
 		return Query{}, errors.New("invalid query string")
+	}
+
+	if number == "" && !v.Has("month") {
+		return Query{}, errors.New("month is required")
 	}
 	for name, values := range v {
 		switch name {
@@ -147,5 +151,65 @@ func Handler(db *pgxpool.Pool) http.Handler {
 			fail(http.StatusInternalServerError, "INTERNAL_ERROR", "could not read report")
 		}
 	})
+	mux.HandleFunc("GET /api/v1/udr",
+		func(w http.ResponseWriter, r *http.Request) {
+			fail := func(status int, code, message string) {
+				respond(w, status, map[string]string{
+					"code":    code,
+					"message": message,
+				})
+			}
+
+			q, err := ParseQuery("", r.URL.RawQuery)
+			if err != nil {
+				fail(
+					http.StatusBadRequest,
+					"INVALID_REQUEST",
+					err.Error(),
+				)
+				return
+			}
+
+			ctx, cancel := context.WithTimeout(
+				r.Context(),
+				15*time.Second,
+			)
+			defer cancel()
+
+			report, err := MonthlyUDR(ctx, db, q)
+
+			switch {
+			case err == nil:
+				respond(w, http.StatusOK, report)
+
+			case errors.Is(err, ErrRunNotFound):
+				fail(
+					http.StatusNotFound,
+					"NOT_FOUND",
+					err.Error(),
+				)
+
+			case errors.Is(err, ErrRunNotReady),
+				errors.Is(err, ErrNoSuccessfulRun):
+				fail(
+					http.StatusConflict,
+					"INVALID_STATE",
+					err.Error(),
+				)
+
+			default:
+				log.Printf(
+					"read monthly UDR for run %d: %v",
+					q.RunID, err,
+				)
+
+				fail(
+					http.StatusInternalServerError,
+					"INTERNAL_ERROR",
+					"could not read report",
+				)
+			}
+		},
+	)
 	return mux
 }

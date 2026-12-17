@@ -56,6 +56,10 @@ type UDR struct {
 	LateRecordsIncluded  int64   `json:"late_records_included"`
 }
 
+type UDRList struct {
+	Items []UDR `json:"items"`
+}
+
 type Query struct {
 	RunID     int64 // Zero selects the highest run ID with both stages succeeded.
 	MSISDN    string
@@ -74,6 +78,9 @@ var (
 
 //go:embed subscriber.sql
 var subscriberSQL string
+
+//go:embed subscribers.sql
+var subscribersSQL string
 
 // PostgreSQL stores microseconds. Round both half-open bounds up to retain
 // precisely those representable timestamps that are inside [from, to).
@@ -111,4 +118,64 @@ func SubscriberUDR(ctx context.Context, db *pgxpool.Pool, q Query) (UDR, error) 
 		return UDR{}, ErrSubscriberNotFound
 	}
 	return u, nil
+}
+
+func MonthlyUDR(ctx context.Context, db *pgxpool.Pool, q Query) (UDRList, error) {
+	result := UDRList{
+		Items: make([]UDR, 0),
+	}
+
+	if q.Period.From == nil || q.Period.To == nil {
+		return UDRList{}, errors.New("month is required")
+	}
+
+	rows, err := db.Query(ctx, subscribersSQL, q.RunID, dbBound(q.Period.From),
+		dbBound(q.Period.To), q.Service, q.Direction, q.Roaming)
+	if err != nil {
+		return UDRList{}, err
+	}
+	defer rows.Close()
+
+	foundRun := false
+
+	for rows.Next() {
+		foundRun = true
+
+		u := UDR{Period: q.Period}
+		var ready bool
+
+		err := rows.Scan(
+			&ready, &u.MSISDN, &u.HomePLMN.MCC, &u.HomePLMN.MNC,
+			&u.Voice.Incoming.Events, &u.Voice.Incoming.DurationSec,
+			&u.Voice.Outgoing.Events, &u.Voice.Outgoing.DurationSec,
+			&u.Voice.FailedAttempts, &u.SMS.Incoming, &u.SMS.Outgoing,
+			&u.Roaming.Events, &u.Roaming.DurationSec, &u.Roaming.PartnerPLMNs,
+			&u.SourceRecordCount, &u.DuplicatesSkipped, &u.PartialRecordsMerged,
+			&u.PartialsIncomplete, &u.LateRecordsIncluded)
+		if err != nil {
+			return UDRList{}, err
+		}
+
+		if !ready {
+			return UDRList{}, ErrRunNotReady
+		}
+
+		if u.MSISDN != "" {
+			result.Items = append(result.Items, u)
+		}
+	}
+
+	if err := rows.Err(); err != nil {
+		return UDRList{}, err
+	}
+
+	if !foundRun {
+		if q.RunID == 0 {
+			return UDRList{}, ErrNoSuccessfulRun
+		}
+
+		return UDRList{}, ErrRunNotFound
+	}
+
+	return result, nil
 }
