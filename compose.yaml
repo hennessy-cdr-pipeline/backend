@@ -65,7 +65,7 @@ services:
         for migration in /app/migrations/*.sql; do
           psql -X -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f "$$migration"
         done
-        go test -mod=readonly -count=1 -v -run '^TestReference(Datasets|Mediation)' ./tests/generator ./tests/mediation
+        go test -mod=readonly -count=1 -v -run '^TestReference(Datasets|Mediation|Reporting)$' ./tests/generator ./tests/mediation ./tests/reporting
 
   generator:
     profiles: [cli]
