@@ -49,7 +49,7 @@ jobs:
       - name: Run Go tests including PostgreSQL integration
         env:
           CDR_TEST_DATABASE_URL: postgres://cdr:cdr_local@127.0.0.1:5432/cdr?sslmode=disable
-        run: go test -mod=readonly -count=1 -v -skip '^TestReference(Datasets|Mediation)$' ./...
+        run: go test -mod=readonly -count=1 -v -skip '^TestReference(Datasets|Mediation|Reporting)$' ./...
 
       - name: Verify reference datasets and PostgreSQL replay
         run: docker compose run --rm reference-test
