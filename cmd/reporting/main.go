@@ -12,8 +12,19 @@ import (
 	"time"
 
 	"github.com/hennessy-cdr-pipeline/backend/internal/reporting"
+	gen "github.com/hennessy-cdr-pipeline/backend/proto/generator/v1"
+	med "github.com/hennessy-cdr-pipeline/backend/proto/mediation/v1"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
+
+func setting(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
 
 func main() {
 	cfg, err := reporting.ParseConfig(flag.CommandLine, os.Args[1:])
@@ -27,9 +38,25 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
+	transport := grpc.WithTransportCredentials(insecure.NewCredentials())
+	g, err := grpc.NewClient(setting("CDR_GENERATOR_ADDR", "127.0.0.1:50051"), transport)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer g.Close()
+	m, err := grpc.NewClient(setting("CDR_MEDIATION_ADDR", "127.0.0.1:50052"), transport)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer m.Close()
+	pipeline := reporting.Pipeline{
+		Generator: gen.NewGeneratorServiceClient(g),
+		Mediation: med.NewMediationServiceClient(m),
+		OutputDir: setting("CDR_OUTPUT_DIR", "cdr_output"),
+	}
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           reporting.Handler(db),
+		Handler:           reporting.HandlerWithPipeline(db, pipeline),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      20 * time.Second,
 		IdleTimeout:       60 * time.Second,

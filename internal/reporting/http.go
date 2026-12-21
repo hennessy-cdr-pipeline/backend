@@ -117,7 +117,12 @@ func respond(w http.ResponseWriter, status int, body any) {
 
 // Handler serves the subscriber UDR and database health endpoints.
 func Handler(db *pgxpool.Pool) http.Handler {
+	return HandlerWithPipeline(db, Pipeline{})
+}
+
+func HandlerWithPipeline(db *pgxpool.Pool, p Pipeline) http.Handler {
 	mux := http.NewServeMux()
+	p.register(mux, db)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()

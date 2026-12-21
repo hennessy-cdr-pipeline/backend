@@ -73,7 +73,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /api/v1/runs/{run_id}:
+    /api/v1/runs/{run_id}:
     parameters:
       - $ref: '#/components/parameters/RunId'
 
@@ -88,8 +88,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RunDetails'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -308,6 +312,7 @@ paths:
       tags: [Subscribers]
       operationId: listSubscribers
       summary: Получить список абонентов
+      description: Данные из PostgreSQL для последнего прогона с успешными generation и mediation.
       responses:
         '200':
           description: Список абонентов
@@ -315,6 +320,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SubscriberList'
+        '409':
+          description: Нет успешного прогона или в сохранённом справочнике отсутствуют необходимые данные
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -326,6 +337,7 @@ paths:
       tags: [Subscribers]
       operationId: getSubscriber
       summary: Получить информацию об абоненте
+      description: Данные из PostgreSQL для последнего прогона с успешными generation и mediation.
       responses:
         '200':
           description: Информация об абоненте
@@ -333,8 +345,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Subscriber'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Нет успешного прогона или в сохранённом справочнике отсутствуют необходимые данные
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -476,7 +496,8 @@ components:
         days:
           type: integer
           format: int32
-          minimum: 1
+          minimum: 30
+          maximum: 365
           example: 30
         clean:
           type: boolean
@@ -686,7 +707,8 @@ components:
         days:
           type: integer
           format: int32
-          minimum: 1
+          minimum: 30
+          maximum: 365
           example: 365
         voice_count:
           type: integer

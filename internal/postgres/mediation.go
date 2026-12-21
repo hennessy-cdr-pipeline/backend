@@ -1,10 +1,11 @@
 package postgres
 
 import (
-	"context"
-	"errors"
+    "context"
+    "errors"
 
-	"github.com/jackc/pgx/v5"
+    "github.com/jackc/pgx/v5"
+    "github.com/jackc/pgx/v5/pgtype"
 )
 
 func (s *Store) ReadyRuns(ctx context.Context) ([]int64, error) {
@@ -41,13 +42,16 @@ func (s *Store) ClaimMediation(ctx context.Context, id int64) (attempt int, gene
 
 // Subscriber is the reference data needed for validation and UDR.
 type Subscriber struct {
-	IMSI, MCC, MNC string
+	IMSI, MCC, MNC   string
+	RegistrationDate pgtype.Date
+	Profile          pgtype.Text
 }
 
 // RunSubscribers pins the same directory for all files and retries of a run.
 // ClaimMediation holds the run lock and COPY publishes all rows atomically.
 func (a MediationAttempt) RunSubscribers(ctx context.Context, load func() (map[string]Subscriber, error)) (map[string]Subscriber, error) {
-	rows, err := a.conn.Query(ctx, "SELECT msisdn, imsi, mcc, mnc FROM cdr_run_subscribers WHERE run_id=$1", a.RunID)
+	rows, err := a.conn.Query(ctx, `SELECT msisdn, imsi, mcc, mnc, registration_date, profile
+		FROM cdr_run_subscribers WHERE run_id=$1`, a.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +60,7 @@ func (a MediationAttempt) RunSubscribers(ctx context.Context, load func() (map[s
 	for rows.Next() {
 		var number string
 		var sub Subscriber
-		if err := rows.Scan(&number, &sub.IMSI, &sub.MCC, &sub.MNC); err != nil {
+		if err := rows.Scan(&number, &sub.IMSI, &sub.MCC, &sub.MNC, &sub.RegistrationDate, &sub.Profile); err != nil {
 			return nil, err
 		}
 		subs[number] = sub
@@ -70,9 +74,9 @@ func (a MediationAttempt) RunSubscribers(ctx context.Context, load func() (map[s
 	}
 	values := make([][]any, 0, len(subs))
 	for number, sub := range subs {
-		values = append(values, []any{a.RunID, number, sub.IMSI, sub.MCC, sub.MNC})
+		values = append(values, []any{a.RunID, number, sub.IMSI, sub.MCC, sub.MNC, sub.RegistrationDate, sub.Profile})
 	}
 	_, err = a.conn.CopyFrom(ctx, pgx.Identifier{"cdr_run_subscribers"},
-		[]string{"run_id", "msisdn", "imsi", "mcc", "mnc"}, pgx.CopyFromRows(values))
+		[]string{"run_id", "msisdn", "imsi", "mcc", "mnc", "registration_date", "profile"}, pgx.CopyFromRows(values))
 	return subs, err
 }
