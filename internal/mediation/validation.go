@@ -55,6 +55,8 @@ func loadSubscribers(path string) (map[string]postgres.Subscriber, error) {
 	}
 	mcc, hasMCC := idx["mcc"]
 	mnc, hasMNC := idx["mnc"]
+	date, hasDate := idx["registration_date"]
+	profile, hasProfile := idx["profile"]
 	subs := map[string]postgres.Subscriber{}
 	for n := 2; ; n++ {
 		row, err := r.Read()
@@ -83,6 +85,28 @@ func loadSubscribers(path string) (map[string]postgres.Subscriber, error) {
 			sub.MCC, sub.MNC = strings.TrimSpace(row[mcc]), strings.TrimSpace(row[mnc])
 			if !mccPattern.MatchString(sub.MCC) || !mncPattern.MatchString(sub.MNC) {
 				return nil, fmt.Errorf("subscriber reference row %d has invalid home PLMN", n)
+			}
+		}
+		if hasDate {
+			if date >= len(row) {
+				return nil, fmt.Errorf("subscriber reference row %d has missing registration_date", n)
+			}
+			d, err := time.Parse(time.DateOnly, strings.TrimSpace(row[date]))
+			if err != nil || d.Year() < 1 {
+				return nil, fmt.Errorf("subscriber reference row %d has invalid registration_date", n)
+			}
+			sub.RegistrationDate.Time, sub.RegistrationDate.Valid = d, true
+		}
+		if hasProfile {
+			if profile >= len(row) {
+				return nil, fmt.Errorf("subscriber reference row %d has missing profile", n)
+			}
+			value := strings.TrimSpace(row[profile])
+			switch value {
+			case "private", "business", "light_user", "roamer", "heavy_user":
+				sub.Profile.String, sub.Profile.Valid = value, true
+			default:
+				return nil, fmt.Errorf("subscriber reference row %d has invalid profile", n)
 			}
 		}
 		if old, ok := subs[msisdn]; ok && old != sub {
