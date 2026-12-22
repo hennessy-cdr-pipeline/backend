@@ -20,7 +20,7 @@ import (
 
 type Config struct {
 	OutputPath      string // Single CDR file. Mutually exclusive with OutputDir.
-	OutputDir       string // Directory for hourly CDR files.
+	OutputDir       string // Directory for daily CDR files.
 	SubscribersPath string
 	Seed            int64
 	VoiceCount      int
@@ -79,7 +79,7 @@ func GenerateCSVContext(ctx context.Context, cfg Config) error {
 				VoiceCount:        cfg.VoiceCount,
 				SMSCount:          cfg.SMSCount,
 				Clean:             cfg.Clean,
-				Window:            "hour",
+				Window:            "day",
 				SubscribersSHA256: subscribersSHA256,
 			},
 		}
@@ -230,7 +230,7 @@ func newRecord(sequence int, typ string, served subscriber, simulatedStart time.
 		SequenceNumber:  1,
 		PartialType:     "NONE",
 		IngestTime:      fieldIngestTime(simulatedStart),
-		SourceFile:      hourlyCDRFilename(entity.name, simulatedStart),
+		SourceFile:      dailyCDRFilename(entity.name, simulatedStart),
 		RoamingFlag:     roaming,
 		PartnerPLMN:     partnerPLMN,
 	}
