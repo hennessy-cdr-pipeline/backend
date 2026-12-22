@@ -120,19 +120,19 @@ paths:
                   voice_count: 50
                   sms_count: 50
                   clean: false
-                  window: hour
+                  window: day
                   subscribers_sha256: '4a9db72a269e7caf52b8d39106e0af5b1f8c3f8064411a018dae95738fd64efa'
                 files:
-                  - name: MSC-MSK-01_20260111_1500.csv
+                  - name: MSC-MSK-01_20260111.csv
                     records: 1
                     sha256: '14a43536421927de28ce395373bac0fa0b9b48078b81378901fc56c234ebb6f4'
-                  - name: MSC-MSK-01_20260115_1100.csv
+                  - name: MSC-MSK-01_20260115.csv
                     records: 1
                     sha256: '1ac9761f192369d11310ed344f82fb9695cc48514013dd52bbedd2f93d7ad7d4'
-                  - name: MSC-MSK-01_20260123_1900.csv
+                  - name: MSC-MSK-01_20260123.csv
                     records: 1
                     sha256: '8ea76e56f6e4b3d6f4c3a15ed3f946ff64c1ffaa4bf482da5c661ea638b125bc'
-                  - name: MSC-MSK-01_20260127_1500.csv
+                  - name: MSC-MSK-01_20260127.csv
                     records: 1
                     sha256: '03cc4e113039da86f26c6a3009d8d88dce7f95cd0293b9aa4a4c16a6525082c0'
         '404':
@@ -726,7 +726,7 @@ components:
         window:
           type: string
           description: Окно группировки записей по файлам
-          example: hour
+          example: day
         subscribers_sha256:
           $ref: '#/components/schemas/Sha256'
 
@@ -739,7 +739,7 @@ components:
       properties:
         name:
           type: string
-          example: MSC-MSK-01_20260111_1500.csv
+          example: MSC-MSK-01_20260111.csv
         records:
           type: integer
           format: int64

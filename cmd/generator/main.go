@@ -19,7 +19,7 @@ func main() {
 	count := flag.Int("count", defaultCount, "общее количество событий при стандартном распределении")
 	period := generator.Period{}
 	cfg := generator.Config{Period: &period}
-	flag.StringVar(&cfg.OutputDir, "out-dir", "", "каталог для часовых CDR-файлов (по умолчанию cdr_reports)")
+	flag.StringVar(&cfg.OutputDir, "out-dir", "", "каталог для суточных CDR-файлов (по умолчанию cdr_reports)")
 	flag.StringVar(&cfg.OutputPath, "out", "", "путь для выгрузки в один CSV вместо каталога")
 	flag.StringVar(&cfg.SubscribersPath, "subscribers", "data/subscribers.csv", "путь к справочнику абонентов")
 	flag.Int64Var(&cfg.Seed, "seed", 42, "seed генератора случайных чисел")
