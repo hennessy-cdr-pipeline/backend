@@ -16,8 +16,8 @@ import (
 	"time"
 )
 
-func dailyCDRFilename(entity string, simulatedStart time.Time) string {
-	return entity + "_" + simulatedStart.Format("20060102") + ".csv"
+func hourlyCDRFilename(entity string, simulatedStart time.Time) string {
+	return entity + "_" + simulatedStart.Format("20060102_15") + "00.csv"
 }
 
 const exportLock = ".cdr-export.lock"

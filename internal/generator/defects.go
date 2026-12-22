@@ -82,7 +82,7 @@ func splitCall(record CDRRecord, simulatedStart time.Time) [3]CDRRecord {
 		part.PartialType = partialType
 		part.StartTime = record.StartTime.Add(elapsed)
 		part.IngestTime = record.IngestTime.Add(elapsed)
-		part.SourceFile = dailyCDRFilename(record.RecordingEntity, simulatedStart.Add(elapsed))
+		part.SourceFile = hourlyCDRFilename(record.RecordingEntity, simulatedStart.Add(elapsed))
 		if partialType == "LAST" {
 			part.DurationSec = record.DurationSec - i*sectionSeconds
 		} else {

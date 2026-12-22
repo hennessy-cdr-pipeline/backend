@@ -14,7 +14,7 @@ import (
 	"github.com/hennessy-cdr-pipeline/backend/internal/generator"
 )
 
-func TestGeneratorExportsDailyCDRFiles(t *testing.T) {
+func TestGeneratorExportsHourlyCDRFiles(t *testing.T) {
 	const eventCount = 3001
 	firstDir := t.TempDir()
 	secondDir := filepath.Join(t.TempDir(), "new", "cdr")
@@ -44,7 +44,7 @@ func TestGeneratorExportsDailyCDRFiles(t *testing.T) {
 	}
 	settings := manifest.Config
 	if manifest.Seed != 42 || settings.StartDate != "2028-02-14" || settings.Days != 30 ||
-		settings.VoiceCount != (eventCount+1)/2 || settings.SMSCount != eventCount/2 || settings.Clean || settings.Window != "day" {
+		settings.VoiceCount != (eventCount+1)/2 || settings.SMSCount != eventCount/2 || settings.Clean || settings.Window != "hour" {
 		t.Fatalf("unexpected manifest seed or configuration: seed=%d, config=%+v", manifest.Seed, settings)
 	}
 	subscribers, err := os.ReadFile(filepath.Join("..", "..", "data", "subscribers.csv"))
@@ -115,7 +115,7 @@ func TestGeneratorExportsDailyCDRFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			actual := recorded.Add(-skew)
-			wantName := entity + "_" + actual.Format("20060102") + ".csv"
+			wantName := entity + "_" + actual.Format("20060102_15") + "00.csv"
 			if name != wantName || value("source_file") != name {
 				t.Fatalf("event %s has window %s, actual file %s, source_file %q", value("record_id"), wantName, name, value("source_file"))
 			}
