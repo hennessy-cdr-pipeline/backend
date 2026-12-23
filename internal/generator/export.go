@@ -143,25 +143,17 @@ func writeWindowFiles(ctx context.Context, dir string, spools map[string]string,
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		records, err := readSpool(spools[name])
-		if err != nil {
-			return err
-		}
 		path := filepath.Join(dir, name)
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
 			return err
 		}
 		created = append(created, path)
-		checksum, err := writeSortedCSV(f, records)
+		count, checksum, err := writeBatchedCSV(ctx, f, spools[name])
 		if err != nil {
 			return err
 		}
-		manifest.Files = append(manifest.Files, manifestFile{Name: name, Records: len(records), SHA256: checksum})
-		if err := os.Remove(spools[name]); err != nil {
-			return fmt.Errorf("удалить временный spool для %q: %w", name, err)
-		}
-		records = nil
+		manifest.Files = append(manifest.Files, manifestFile{Name: name, Records: count, SHA256: checksum})
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -250,41 +242,38 @@ func recordFromRow(row []string) (CDRRecord, error) {
 	}, nil
 }
 
-func readSpool(path string) ([]CDRRecord, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("открыть временный файл CDR %q: %w", path, err)
-	}
-	defer f.Close()
-	decoder := gob.NewDecoder(f)
-	var records []CDRRecord
-	for {
-		var record CDRRecord
-		err := decoder.Decode(&record)
-		if errors.Is(err, io.EOF) {
-			return records, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("прочитать временный файл CDR %q: %w", path, err)
-		}
-		records = append(records, record)
-	}
-}
-
-func writeSortedCSV(f *os.File, records []CDRRecord) (checksum string, err error) {
-	defer func() { err = errors.Join(err, f.Close()) }()
+func sortRecords(records []CDRRecord) {
 	slices.SortStableFunc(records, func(a, b CDRRecord) int {
 		return a.IngestTime.Compare(b.IngestTime)
 	})
+}
+
+func writeSortedCSV(f *os.File, records []CDRRecord) (string, error) {
+	sortRecords(records)
+	return writeCDRCSV(f, func(write func(CDRRecord) error) error {
+		for _, record := range records {
+			if err := write(record); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func writeCDRCSV(f *os.File, emit func(func(CDRRecord) error) error) (checksum string, err error) {
+	defer func() { err = errors.Join(err, f.Close()) }()
 	digest := sha256.New()
 	writer := csv.NewWriter(io.MultiWriter(f, digest))
 	if err := writer.Write(csvHeader); err != nil {
 		return "", fmt.Errorf("write CDR header to %q: %w", f.Name(), err)
 	}
-	for _, record := range records {
+	if err := emit(func(record CDRRecord) error {
 		if err := writer.Write(record.toRow()); err != nil {
-			return "", fmt.Errorf("write CDR %q to %q: %w", record.RecordID, f.Name(), err)
+			return fmt.Errorf("write CDR %q to %q: %w", record.RecordID, f.Name(), err)
 		}
+		return nil
+	}); err != nil {
+		return "", err
 	}
 	writer.Flush()
 	if err := writer.Error(); err != nil {
