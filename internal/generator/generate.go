@@ -73,10 +73,23 @@ func GenerateCSVContext(ctx context.Context, cfg Config) error {
 	}
 
 	if cfg.OutputDir != "" {
-		windows := make(map[string][]CDRRecord)
+		spool, err := newRecordSpool()
+		if err != nil {
+			return err
+		}
+		defer spool.Remove()
+		var spoolErr error
 		if err := generateStreams(ctx, cfg, subscribers, schedule, func(record CDRRecord) {
-			windows[record.SourceFile] = append(windows[record.SourceFile], record)
+			if spoolErr == nil {
+				spoolErr = spool.Write(record)
+			}
 		}); err != nil {
+			return err
+		}
+		if spoolErr != nil {
+			return spoolErr
+		}
+		if err := spool.Close(); err != nil {
 			return err
 		}
 		manifest := cdrManifest{
@@ -91,7 +104,7 @@ func GenerateCSVContext(ctx context.Context, cfg Config) error {
 				SubscribersSHA256: subscribersSHA256,
 			},
 		}
-		return writeWindowFiles(ctx, cfg.OutputDir, windows, manifest, cfg.Persist)
+		return writeWindowFiles(ctx, cfg.OutputDir, spool.Paths(), manifest, cfg.Persist)
 	}
 
 	var records []CDRRecord
