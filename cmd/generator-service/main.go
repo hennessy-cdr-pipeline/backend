@@ -37,6 +37,9 @@ func main() {
 	if err := owner.LockGeneratorService(startupCtx); err != nil {
 		log.Fatal(err)
 	}
+	if err := owner.SeedCatalog(startupCtx, *subscribers); err != nil {
+		log.Fatal(err)
+	}
 	cancel()
 
 	listener, err := net.Listen("tcp", *addr)

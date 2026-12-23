@@ -162,8 +162,8 @@ func TestPipelineRunsPostgres(t *testing.T) {
 	f := setupReports(t)
 	ctx, cancel := context.WithCancel(f.ctx)
 	dir := t.TempDir()
-	subs := filepath.Join("..", "..", "data", "subscribers.csv")
-	g := gensvc.New(ctx, pausedFirstRun{postgres.ServiceRuns{DatabaseURL: f.url}}, dir, subs)
+	// The catalog must work without the original subscriber CSV.
+	g := gensvc.New(ctx, pausedFirstRun{postgres.ServiceRuns{DatabaseURL: f.url}}, dir, filepath.Join(dir, "missing.csv"))
 	server := grpc.NewServer()
 	gen.RegisterGeneratorServiceServer(server, g)
 	med.RegisterMediationServiceServer(server, medsvc.New(postgres.MediationControl{DatabaseURL: f.url}))
@@ -204,7 +204,30 @@ func TestPipelineRunsPostgres(t *testing.T) {
 	}
 
 	get(base+"/9223372036854775807", 404)
-	body := fmt.Sprintf(`{"request_id":%q,"config":{"seed":%d,"start_date":"2026-04-01","days":30,"voice_count":5,"sms_count":2,"clean":true}}`, key, f.seed)
+	body := fmt.Sprintf(`{"request_id":%q,"config":{"seed":%d,"start_date":"2026-04-01","days":30,"voice_count":5,"sms_count":2,"clean":false,
+	"load_profile":{"monday":[{"from":"11:00","to":"24:00","increase_percent":20},{"from":"08:00","to":"11:00","increase_percent":0}],"sunday":[]},
+	"defects":{"failed_attempts_percent":100,"duplicates_percent":100,"partial_records_percent":0,"late_records_percent":0}}}`, key, f.seed)
+	var empty bool
+	if err := f.pool.QueryRow(ctx, "SELECT NOT EXISTS(SELECT FROM cdr_subscribers)").Scan(&empty); err != nil {
+		t.Fatal(err)
+	}
+	if empty {
+		post(base, body, 409)
+	}
+	addSubscriber := func() string {
+		t.Helper()
+		var extra struct{ MSISDN string }
+		if err := json.Unmarshal(post("/api/v1/subscribers", `{"profile":"roamer"}`, 201), &extra); err != nil || extra.MSISDN == "" {
+			t.Fatal("create subscriber", err)
+		}
+		t.Cleanup(func() {
+			if _, err := f.pool.Exec(context.Background(), "DELETE FROM cdr_subscribers WHERE msisdn=$1", extra.MSISDN); err != nil {
+				t.Error(err)
+			}
+		})
+		return extra.MSISDN
+	}
+	initial := addSubscriber()
 	var created struct {
 		ID     int64 `json:"run_id"`
 		Status string
@@ -215,11 +238,24 @@ func TestPipelineRunsPostgres(t *testing.T) {
 	path := fmt.Sprintf("%s/%d", base, created.ID)
 	get(path+"/manifest", 409)
 	post(base, strings.Replace(body, `"sms_count":2`, `"sms_count":3`, 1), 409)
+	post(base, strings.Replace(body, `"increase_percent":20`, `"increase_percent":25`, 1), 409)
 	post(path+"/cancel", "", 202)
 	g.Wait()
+
+	// Adding a subscriber between attempts must not mutate the snapshot.
+	addedLater := addSubscriber()
 	post(path+"/retry", `{"stage":"generation"}`, 202)
 	g.Wait()
 
+	var restored bool
+	err = f.pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM cdr_generated_records WHERE run_id=$1)=14
+		AND (SELECT count(*) FROM cdr_generated_records WHERE run_id=$1 AND cause_for_term='UNSUCCESSFUL_ATTEMPT')=10
+		AND EXISTS(SELECT FROM cdr_run_subscribers WHERE run_id=$1 AND msisdn=$3 AND profile='roamer')
+		AND NOT EXISTS(SELECT FROM cdr_run_subscribers WHERE run_id=$1 AND msisdn=$2)`, created.ID, addedLater, initial).Scan(&restored)
+	if err != nil || !restored {
+		t.Fatalf("retry lost options or changed catalog: %v", err)
+	}
 	var manifest struct {
 		Seed  int64
 		Files []struct{ Records int }
@@ -244,9 +280,11 @@ func TestPipelineRunsPostgres(t *testing.T) {
 	var details struct {
 		RequestID string `json:"request_id"`
 		Config    struct {
-			Voice int `json:"voice_count"`
-			SMS   int `json:"sms_count"`
-			Start string `json:"start_date"`
+			Voice   int                    `json:"voice_count"`
+			SMS     int                    `json:"sms_count"`
+			Start   string                 `json:"start_date"`
+			Profile generator.LoadProfile  `json:"load_profile"`
+			Defects generator.DefectConfig `json:"defects"`
 		}
 		Stages []struct {
 			Stage, Status string
@@ -258,6 +296,10 @@ func TestPipelineRunsPostgres(t *testing.T) {
 		len(details.Stages) != 2 || details.Stages[0].Status != "succeeded" || details.Stages[0].Attempt != 2 ||
 		details.Stages[1].Status != "pending" {
 		t.Fatalf("details: %+v, %v", details, err)
+	}
+	if peaks := details.Config.Profile["monday"]; len(peaks) != 2 || peaks[0].IncreasePercent == nil || *peaks[0].IncreasePercent != 20 ||
+		details.Config.Profile["sunday"] == nil || details.Config.Defects.LateRecords == nil || *details.Config.Defects.LateRecords != 0 {
+		t.Fatalf("missing saved options: %+v", details.Config)
 	}
 	var list struct{ Items []json.RawMessage }
 	if err := json.Unmarshal(get(base, 200), &list); err != nil || len(list.Items) != 1 {

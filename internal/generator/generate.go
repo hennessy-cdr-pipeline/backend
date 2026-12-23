@@ -22,12 +22,17 @@ type Config struct {
 	OutputPath      string // Single CDR file. Mutually exclusive with OutputDir.
 	OutputDir       string // Directory for daily CDR files.
 	SubscribersPath string
-	Seed            int64
-	VoiceCount      int
-	SMSCount        int
-	Period          *Period
-	Clean           bool
-	Persist         func(iter.Seq[CDRRecord]) error // Optional persistence for directory exports.
+	// REST runs use the directory pinned in PostgreSQL at registration.
+	UseCatalog     bool
+	SubscribersCSV io.Reader
+	LoadProfile    *LoadProfile
+	Defects        *DefectConfig
+	Seed           int64
+	VoiceCount     int
+	SMSCount       int
+	Period         *Period
+	Clean          bool
+	Persist        func(iter.Seq[CDRRecord]) error // Optional persistence for directory exports.
 }
 
 // GenerateCSV writes the configured voice and SMS streams to CSV.
@@ -52,11 +57,14 @@ func GenerateCSVContext(ctx context.Context, cfg Config) error {
 	if cfg.VoiceCount > math.MaxInt-cfg.SMSCount {
 		return errors.New("общее количество событий слишком велико")
 	}
-	schedule, err := newEventSchedule(cfg.Period)
+	if err := ValidateOptions(nil, cfg.Defects); err != nil {
+		return err
+	}
+	schedule, err := newEventSchedule(cfg.Period, cfg.LoadProfile)
 	if err != nil {
 		return err
 	}
-	subscribers, subscribersSHA256, err := loadSubscribers(cfg.SubscribersPath)
+	subscribers, subscribersSHA256, err := loadSubscribers(cfg.SubscribersPath, cfg.SubscribersCSV)
 	if err != nil {
 		return err
 	}
@@ -117,7 +125,7 @@ func generateStreams(ctx context.Context, cfg Config, subscribers []subscriber, 
 	trips := planRoamingTrips(subscribers, schedule.start, schedule.days, rand.New(rand.NewSource(seeds.Int63())))
 	output := streamOutput{emit: emit}
 	if !cfg.Clean {
-		output.defects = newDefectPlan(cfg.VoiceCount, cfg.SMSCount, rand.New(rand.NewSource(seeds.Int63())))
+		output.defects = newDefectPlan(cfg.VoiceCount, cfg.SMSCount, rand.New(rand.NewSource(seeds.Int63())), cfg.Defects)
 	}
 
 	sequence := 0
@@ -148,15 +156,18 @@ type subscriber struct {
 	profile string
 }
 
-func loadSubscribers(path string) ([]subscriber, string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, "", fmt.Errorf("открыть справочник абонентов %q: %w", path, err)
+func loadSubscribers(path string, input io.Reader) ([]subscriber, string, error) {
+	if input == nil {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, "", fmt.Errorf("открыть справочник абонентов %q: %w", path, err)
+		}
+		defer f.Close()
+		input = f
 	}
-	defer f.Close()
 
 	digest := sha256.New()
-	subscribers, err := readSubscribers(io.TeeReader(f, digest))
+	subscribers, err := readSubscribers(io.TeeReader(input, digest))
 	if err != nil {
 		return nil, "", err
 	}

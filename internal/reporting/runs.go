@@ -35,6 +35,9 @@ SELECT r.id, r.request_id, r.seed, r.created_at,
                'start_date',r.request_config#>'{Period,StartDate}',
                'days',r.request_config#>'{Period,Days}',
                'clean',r.request_config->'Clean')
+           || jsonb_strip_nulls(jsonb_build_object(
+               'load_profile',r.request_config->'LoadProfile',
+               'defects',r.request_config->'Defects'))
        END
 FROM cdr_generation_runs r
 WHERE $1 = 0 OR r.id = $1

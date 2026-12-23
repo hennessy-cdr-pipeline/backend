@@ -40,6 +40,8 @@ func (p Pipeline) register(mux *http.ServeMux, db *pgxpool.Pool) {
 	mux.HandleFunc("GET /api/v1/runs/{run_id}/manifest", withRunID(a.manifest))
 	mux.HandleFunc("POST /api/v1/runs/{run_id}/cancel", withRunID(a.cancelRun))
 	mux.HandleFunc("POST /api/v1/runs/{run_id}/retry", withRunID(a.retryRun))
+	mux.HandleFunc("GET /api/v1/runs/{run_id}/events", withRunID(a.events))
+	mux.HandleFunc("POST /api/v1/subscribers", a.createSubscriber)
 	mux.HandleFunc("GET /api/v1/subscribers", a.subscribers)
 	mux.HandleFunc("GET /api/v1/subscribers/{msisdn}", a.subscribers)
 }
@@ -58,7 +60,12 @@ func withRunID(next func(http.ResponseWriter, *http.Request, int64)) http.Handle
 }
 
 func decodeRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
+	// A minute-by-minute weekly profile may contain 10,080 intervals.
+	limit := int64(16384)
+	if _, ok := dst.(*createRunBody); ok {
+		limit = 1 << 20
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if dec.Decode(dst) != nil || dec.Decode(new(any)) != io.EOF {
 		apiError(w, 400, "invalid JSON request")

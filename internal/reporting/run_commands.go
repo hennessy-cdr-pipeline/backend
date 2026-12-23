@@ -1,8 +1,12 @@
 package reporting
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -13,15 +17,41 @@ import (
 )
 
 type createRunBody struct {
-	RequestID *string `json:"request_id"`
-	Config    struct {
-		Seed       *int64 `json:"seed"`
-		VoiceCount *int32 `json:"voice_count"`
-		SMSCount   *int32 `json:"sms_count"`
-		StartDate  string `json:"start_date"`
-		Days       *int32 `json:"days"`
-		Clean      bool   `json:"clean"`
-	} `json:"config"`
+	RequestID *string    `json:"request_id"`
+	Config    runOptions `json:"config"`
+}
+
+type runOptions struct {
+	Seed        *int64                  `json:"seed"`
+	VoiceCount  *int32                  `json:"voice_count"`
+	SMSCount    *int32                  `json:"sms_count"`
+	StartDate   string                  `json:"start_date"`
+	Days        *int32                  `json:"days"`
+	Clean       bool                    `json:"clean"`
+	LoadProfile *generator.LoadProfile  `json:"load_profile"`
+	Defects     *generator.DefectConfig `json:"defects"`
+}
+
+// Null must not silently enable defaults, especially for defect percentages.
+// request_id, outside config, remains nullable.
+func (c *runOptions) UnmarshalJSON(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	for {
+		token, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if token == nil {
+			return errors.New("null generation option")
+		}
+	}
+	type options runOptions
+	dec = json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode((*options)(c))
 }
 
 func (a pipelineAPI) createRun(w http.ResponseWriter, r *http.Request) {
@@ -42,6 +72,10 @@ func (a pipelineAPI) createRun(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, err.Error())
 		return
 	}
+	if err := generator.ValidateOptions(c.LoadProfile, c.Defects); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
 	key := rand.Text()
 	if body.RequestID != nil {
 		key = *body.RequestID
@@ -56,13 +90,25 @@ func (a pipelineAPI) createRun(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	reply, err := a.Generator.StartRun(ctx, &gen.StartRunRequest{
-		RequestId: key,
-		Config: &gen.RunConfig{
-			Seed: c.Seed, VoiceCount: *c.VoiceCount, SmsCount: *c.SMSCount,
-			StartDate: c.StartDate, Days: c.Days, Clean: c.Clean,
-		},
-	})
+	config := &gen.RunConfig{
+		Seed: c.Seed, VoiceCount: *c.VoiceCount, SmsCount: *c.SMSCount, StartDate: c.StartDate,
+		Days: c.Days, Clean: c.Clean, UseCatalog: true,
+	}
+	if c.LoadProfile != nil {
+		config.LoadProfile = &gen.LoadProfile{Days: make(map[string]*gen.DaySchedule)}
+		for name, intervals := range *c.LoadProfile {
+			day := &gen.DaySchedule{}
+			for _, p := range intervals {
+				day.Intervals = append(day.Intervals, &gen.PeakInterval{From: p.From, To: p.To, IncreasePercent: p.IncreasePercent})
+			}
+			config.LoadProfile.Days[name] = day
+		}
+	}
+	if d := c.Defects; d != nil {
+		config.Defects = &gen.DefectConfig{FailedAttemptsPercent: d.FailedAttempts, PartialRecordsPercent: d.PartialRecords,
+			DuplicatesPercent: d.Duplicates, LateRecordsPercent: d.LateRecords}
+	}
+	reply, err := a.Generator.StartRun(ctx, &gen.StartRunRequest{RequestId: key, Config: config})
 	if err != nil {
 		pipelineError(w, err)
 		return

@@ -64,6 +64,9 @@ func (s *Service) StartRun(ctx context.Context, req *generatorv1.StartRunRequest
 	startCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
 	defer cancel()
 	runID, attempt, err := s.backend.Start(startCtx, requestID, cfg)
+	if errors.Is(err, postgres.ErrEmptyCatalog) {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 	if errors.Is(err, postgres.ErrRequestConflict) {
 		return nil, status.Error(codes.AlreadyExists, err.Error())
 	}
@@ -183,7 +186,31 @@ func (s *Service) generationConfig(req *generatorv1.RunConfig) (generator.Config
 	if req.Seed != nil {
 		seed = req.GetSeed()
 	}
+	var profile *generator.LoadProfile
+	if req.LoadProfile != nil {
+		week := make(generator.LoadProfile)
+		for day, schedule := range req.LoadProfile.Days {
+			intervals := make([]generator.PeakInterval, 0, len(schedule.GetIntervals()))
+			for _, p := range schedule.GetIntervals() {
+				if p == nil {
+					return generator.Config{}, errors.New("empty peak interval")
+				}
+				intervals = append(intervals, generator.PeakInterval{From: p.From, To: p.To, IncreasePercent: p.IncreasePercent})
+			}
+			week[day] = intervals
+		}
+		profile = &week
+	}
+	var defects *generator.DefectConfig
+	if d := req.Defects; d != nil {
+		defects = &generator.DefectConfig{FailedAttempts: d.FailedAttemptsPercent, PartialRecords: d.PartialRecordsPercent,
+			Duplicates: d.DuplicatesPercent, LateRecords: d.LateRecordsPercent}
+	}
+	if err := generator.ValidateOptions(profile, defects); err != nil {
+		return generator.Config{}, err
+	}
 	return generator.Config{
+		UseCatalog: req.UseCatalog, LoadProfile: profile, Defects: defects,
 		SubscribersPath: s.subscribersPath, Seed: seed, Period: &period, Clean: req.GetClean(),
 		VoiceCount: int(req.GetVoiceCount()), SMSCount: int(req.GetSmsCount()),
 	}, nil

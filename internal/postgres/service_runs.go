@@ -36,11 +36,14 @@ func (s *Store) LockGeneratorService(ctx context.Context) error {
 
 // Keep the JSON field names compatible with existing request_config rows.
 type serviceSettings struct {
-	Seed       int64
-	VoiceCount int
-	SMSCount   int
-	Period     *generator.Period
-	Clean      bool
+	Seed        int64
+	VoiceCount  int
+	SMSCount    int
+	Period      *generator.Period
+	Clean       bool
+	UseCatalog  bool                    `json:",omitempty"`
+	LoadProfile *generator.LoadProfile  `json:",omitempty"`
+	Defects     *generator.DefectConfig `json:",omitempty"`
 }
 
 // Start returns the running attempt, or zero for a completed request.
@@ -50,7 +53,10 @@ func (b ServiceRuns) Start(ctx context.Context, requestID string, cfg generator.
 		return 0, 0, err
 	}
 	defer s.Close(context.Background())
-	settings, err := json.Marshal(serviceSettings{cfg.Seed, cfg.VoiceCount, cfg.SMSCount, cfg.Period, cfg.Clean})
+	settings, err := json.Marshal(serviceSettings{
+		Seed: cfg.Seed, VoiceCount: cfg.VoiceCount, SMSCount: cfg.SMSCount, Period: cfg.Period, Clean: cfg.Clean,
+		UseCatalog: cfg.UseCatalog, LoadProfile: cfg.LoadProfile, Defects: cfg.Defects,
+	})
 	if err != nil {
 		return 0, 0, err
 	}
@@ -61,6 +67,11 @@ func (b ServiceRuns) Start(ctx context.Context, requestID string, cfg generator.
             VALUES ($1, $2, $3::jsonb) ON CONFLICT (request_id) DO NOTHING RETURNING id`,
 			cfg.Seed, requestID, settings).Scan(&runID)
 		if err == nil {
+			if cfg.UseCatalog {
+				if err := pinCatalog(ctx, tx, runID); err != nil {
+					return err
+				}
+			}
 			attempt = 1
 			return insertRunStages(ctx, tx, runID, Running, 1)
 		}
@@ -122,6 +133,7 @@ func (b ServiceRuns) Retry(ctx context.Context, runID int64) (generator.Config, 
 		cfg = generator.Config{
 			Seed: settings.Seed, VoiceCount: settings.VoiceCount, SMSCount: settings.SMSCount,
 			Period: settings.Period, Clean: settings.Clean,
+			UseCatalog: settings.UseCatalog, LoadProfile: settings.LoadProfile, Defects: settings.Defects,
 		}
 		return nil
 	})
@@ -132,6 +144,17 @@ func (b ServiceRuns) Retry(ctx context.Context, runID int64) (generator.Config, 
 }
 
 func (b ServiceRuns) Execute(ctx context.Context, runID int64, attempt int, cfg generator.Config) error {
+	if cfg.UseCatalog {
+		data, err := b.snapshot(ctx, runID)
+		if err != nil {
+			state := Failed
+			if ctx.Err() != nil {
+				state = Canceled
+			}
+			return errors.Join(err, saveFailedGeneration(b.DatabaseURL, runID, attempt, StageResult{Status: state, LastError: err.Error()}))
+		}
+		cfg.SubscribersCSV = data
+	}
 	if attempt > 1 {
 		if err := generator.ArchiveInterruptedExport(cfg.OutputDir); err != nil {
 			result := StageResult{Status: Failed, LastError: err.Error()}

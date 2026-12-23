@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 	"slices"
+	"sort"
 	"time"
 )
 
@@ -22,6 +23,7 @@ type eventSchedule struct {
 	start             time.Time
 	days              int
 	cumulativeWeights []int
+	minuteWeights     []float64
 }
 
 var weekdayHourWeights = [24]int{
@@ -34,13 +36,30 @@ var weekendHourWeights = [24]int{
 	7, 6, 5, 5, 5, 6, 7, 8, 7, 5, 3, 2,
 }
 
-func newEventSchedule(period *Period) (eventSchedule, error) {
+func newEventSchedule(period *Period, profile *LoadProfile) (eventSchedule, error) {
 	if period == nil {
 		period = &Period{StartDate: DefaultStartDate, Days: DefaultDays}
 	}
 	start, err := periodStart(*period)
 	if err != nil {
 		return eventSchedule{}, err
+	}
+
+	if profile != nil {
+		week, err := weekWeights(*profile)
+		if err != nil {
+			return eventSchedule{}, err
+		}
+		// Scale first so even very large finite percentages cannot overflow.
+		scale := slices.Max(week)
+		weights := make([]float64, period.Days*minutesPerDay)
+		var total float64
+		offset := int(start.Weekday()) * minutesPerDay
+		for i := range weights {
+			total += week[(offset+i)%len(week)] / scale
+			weights[i] = total
+		}
+		return eventSchedule{start: start, days: period.Days, minuteWeights: weights}, nil
 	}
 
 	cumulative := make([]int, 0, period.Days*24)
@@ -86,6 +105,11 @@ func periodStart(period Period) (time.Time, error) {
 }
 
 func (s eventSchedule) sample(rng *rand.Rand) time.Time {
+	if w := s.minuteWeights; len(w) > 0 {
+		draw := rng.Float64() * w[len(w)-1]
+		minute := sort.Search(len(w), func(i int) bool { return w[i] > draw })
+		return s.start.Add(time.Duration(min(minute, len(w)-1)) * time.Minute)
+	}
 	total := s.cumulativeWeights[len(s.cumulativeWeights)-1]
 	hour, _ := slices.BinarySearch(s.cumulativeWeights, 1+rng.Intn(total))
 	minute := rng.Intn(60)

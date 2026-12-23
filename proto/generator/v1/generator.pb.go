@@ -21,21 +21,242 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type RunConfig struct {
+type PeakInterval struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	From            string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	To              string                 `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
+	IncreasePercent *float64               `protobuf:"fixed64,3,opt,name=increase_percent,json=increasePercent,proto3,oneof" json:"increase_percent,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *PeakInterval) Reset() {
+	*x = PeakInterval{}
+	mi := &file_generator_v1_generator_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PeakInterval) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PeakInterval) ProtoMessage() {}
+
+func (x *PeakInterval) ProtoReflect() protoreflect.Message {
+	mi := &file_generator_v1_generator_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PeakInterval.ProtoReflect.Descriptor instead.
+func (*PeakInterval) Descriptor() ([]byte, []int) {
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *PeakInterval) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *PeakInterval) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
+func (x *PeakInterval) GetIncreasePercent() float64 {
+	if x != nil && x.IncreasePercent != nil {
+		return *x.IncreasePercent
+	}
+	return 0
+}
+
+type DaySchedule struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Seed          *int64                 `protobuf:"varint,1,opt,name=seed,proto3,oneof" json:"seed,omitempty"`
-	VoiceCount    int32                  `protobuf:"varint,2,opt,name=voice_count,json=voiceCount,proto3" json:"voice_count,omitempty"`
-	SmsCount      int32                  `protobuf:"varint,3,opt,name=sms_count,json=smsCount,proto3" json:"sms_count,omitempty"`
-	StartDate     string                 `protobuf:"bytes,4,opt,name=start_date,json=startDate,proto3" json:"start_date,omitempty"`
-	Days          *int32                 `protobuf:"varint,5,opt,name=days,proto3,oneof" json:"days,omitempty"`
-	Clean         bool                   `protobuf:"varint,6,opt,name=clean,proto3" json:"clean,omitempty"`
+	Intervals     []*PeakInterval        `protobuf:"bytes,1,rep,name=intervals,proto3" json:"intervals,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DaySchedule) Reset() {
+	*x = DaySchedule{}
+	mi := &file_generator_v1_generator_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DaySchedule) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DaySchedule) ProtoMessage() {}
+
+func (x *DaySchedule) ProtoReflect() protoreflect.Message {
+	mi := &file_generator_v1_generator_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DaySchedule.ProtoReflect.Descriptor instead.
+func (*DaySchedule) Descriptor() ([]byte, []int) {
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *DaySchedule) GetIntervals() []*PeakInterval {
+	if x != nil {
+		return x.Intervals
+	}
+	return nil
+}
+
+type LoadProfile struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Lowercase English weekday names in Moscow time.
+	Days          map[string]*DaySchedule `protobuf:"bytes,1,rep,name=days,proto3" json:"days,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LoadProfile) Reset() {
+	*x = LoadProfile{}
+	mi := &file_generator_v1_generator_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LoadProfile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LoadProfile) ProtoMessage() {}
+
+func (x *LoadProfile) ProtoReflect() protoreflect.Message {
+	mi := &file_generator_v1_generator_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LoadProfile.ProtoReflect.Descriptor instead.
+func (*LoadProfile) Descriptor() ([]byte, []int) {
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *LoadProfile) GetDays() map[string]*DaySchedule {
+	if x != nil {
+		return x.Days
+	}
+	return nil
+}
+
+type DefectConfig struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	FailedAttemptsPercent *float64               `protobuf:"fixed64,1,opt,name=failed_attempts_percent,json=failedAttemptsPercent,proto3,oneof" json:"failed_attempts_percent,omitempty"`
+	PartialRecordsPercent *float64               `protobuf:"fixed64,2,opt,name=partial_records_percent,json=partialRecordsPercent,proto3,oneof" json:"partial_records_percent,omitempty"`
+	DuplicatesPercent     *float64               `protobuf:"fixed64,3,opt,name=duplicates_percent,json=duplicatesPercent,proto3,oneof" json:"duplicates_percent,omitempty"`
+	LateRecordsPercent    *float64               `protobuf:"fixed64,4,opt,name=late_records_percent,json=lateRecordsPercent,proto3,oneof" json:"late_records_percent,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *DefectConfig) Reset() {
+	*x = DefectConfig{}
+	mi := &file_generator_v1_generator_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DefectConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DefectConfig) ProtoMessage() {}
+
+func (x *DefectConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_generator_v1_generator_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DefectConfig.ProtoReflect.Descriptor instead.
+func (*DefectConfig) Descriptor() ([]byte, []int) {
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *DefectConfig) GetFailedAttemptsPercent() float64 {
+	if x != nil && x.FailedAttemptsPercent != nil {
+		return *x.FailedAttemptsPercent
+	}
+	return 0
+}
+
+func (x *DefectConfig) GetPartialRecordsPercent() float64 {
+	if x != nil && x.PartialRecordsPercent != nil {
+		return *x.PartialRecordsPercent
+	}
+	return 0
+}
+
+func (x *DefectConfig) GetDuplicatesPercent() float64 {
+	if x != nil && x.DuplicatesPercent != nil {
+		return *x.DuplicatesPercent
+	}
+	return 0
+}
+
+func (x *DefectConfig) GetLateRecordsPercent() float64 {
+	if x != nil && x.LateRecordsPercent != nil {
+		return *x.LateRecordsPercent
+	}
+	return 0
+}
+
+type RunConfig struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Seed        *int64                 `protobuf:"varint,1,opt,name=seed,proto3,oneof" json:"seed,omitempty"`
+	VoiceCount  int32                  `protobuf:"varint,2,opt,name=voice_count,json=voiceCount,proto3" json:"voice_count,omitempty"`
+	SmsCount    int32                  `protobuf:"varint,3,opt,name=sms_count,json=smsCount,proto3" json:"sms_count,omitempty"`
+	StartDate   string                 `protobuf:"bytes,4,opt,name=start_date,json=startDate,proto3" json:"start_date,omitempty"`
+	Days        *int32                 `protobuf:"varint,5,opt,name=days,proto3,oneof" json:"days,omitempty"`
+	Clean       bool                   `protobuf:"varint,6,opt,name=clean,proto3" json:"clean,omitempty"`
+	LoadProfile *LoadProfile           `protobuf:"bytes,7,opt,name=load_profile,json=loadProfile,proto3" json:"load_profile,omitempty"`
+	Defects     *DefectConfig          `protobuf:"bytes,8,opt,name=defects,proto3" json:"defects,omitempty"`
+	// REST runs pin the current catalog. Legacy gRPC clients keep CSV behavior.
+	UseCatalog    bool `protobuf:"varint,9,opt,name=use_catalog,json=useCatalog,proto3" json:"use_catalog,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunConfig) Reset() {
 	*x = RunConfig{}
-	mi := &file_generator_v1_generator_proto_msgTypes[0]
+	mi := &file_generator_v1_generator_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -47,7 +268,7 @@ func (x *RunConfig) String() string {
 func (*RunConfig) ProtoMessage() {}
 
 func (x *RunConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_generator_v1_generator_proto_msgTypes[0]
+	mi := &file_generator_v1_generator_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -60,7 +281,7 @@ func (x *RunConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunConfig.ProtoReflect.Descriptor instead.
 func (*RunConfig) Descriptor() ([]byte, []int) {
-	return file_generator_v1_generator_proto_rawDescGZIP(), []int{0}
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *RunConfig) GetSeed() int64 {
@@ -105,6 +326,27 @@ func (x *RunConfig) GetClean() bool {
 	return false
 }
 
+func (x *RunConfig) GetLoadProfile() *LoadProfile {
+	if x != nil {
+		return x.LoadProfile
+	}
+	return nil
+}
+
+func (x *RunConfig) GetDefects() *DefectConfig {
+	if x != nil {
+		return x.Defects
+	}
+	return nil
+}
+
+func (x *RunConfig) GetUseCatalog() bool {
+	if x != nil {
+		return x.UseCatalog
+	}
+	return false
+}
+
 type StartRunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Stable client-supplied key for retries of the same request.
@@ -116,7 +358,7 @@ type StartRunRequest struct {
 
 func (x *StartRunRequest) Reset() {
 	*x = StartRunRequest{}
-	mi := &file_generator_v1_generator_proto_msgTypes[1]
+	mi := &file_generator_v1_generator_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -128,7 +370,7 @@ func (x *StartRunRequest) String() string {
 func (*StartRunRequest) ProtoMessage() {}
 
 func (x *StartRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_generator_v1_generator_proto_msgTypes[1]
+	mi := &file_generator_v1_generator_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -141,7 +383,7 @@ func (x *StartRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartRunRequest.ProtoReflect.Descriptor instead.
 func (*StartRunRequest) Descriptor() ([]byte, []int) {
-	return file_generator_v1_generator_proto_rawDescGZIP(), []int{1}
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *StartRunRequest) GetRequestId() string {
@@ -167,7 +409,7 @@ type StartRunResponse struct {
 
 func (x *StartRunResponse) Reset() {
 	*x = StartRunResponse{}
-	mi := &file_generator_v1_generator_proto_msgTypes[2]
+	mi := &file_generator_v1_generator_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -179,7 +421,7 @@ func (x *StartRunResponse) String() string {
 func (*StartRunResponse) ProtoMessage() {}
 
 func (x *StartRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_generator_v1_generator_proto_msgTypes[2]
+	mi := &file_generator_v1_generator_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -192,7 +434,7 @@ func (x *StartRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartRunResponse.ProtoReflect.Descriptor instead.
 func (*StartRunResponse) Descriptor() ([]byte, []int) {
-	return file_generator_v1_generator_proto_rawDescGZIP(), []int{2}
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *StartRunResponse) GetRunId() int64 {
@@ -211,7 +453,7 @@ type StopRunRequest struct {
 
 func (x *StopRunRequest) Reset() {
 	*x = StopRunRequest{}
-	mi := &file_generator_v1_generator_proto_msgTypes[3]
+	mi := &file_generator_v1_generator_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -223,7 +465,7 @@ func (x *StopRunRequest) String() string {
 func (*StopRunRequest) ProtoMessage() {}
 
 func (x *StopRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_generator_v1_generator_proto_msgTypes[3]
+	mi := &file_generator_v1_generator_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -236,7 +478,7 @@ func (x *StopRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRunRequest.ProtoReflect.Descriptor instead.
 func (*StopRunRequest) Descriptor() ([]byte, []int) {
-	return file_generator_v1_generator_proto_rawDescGZIP(), []int{3}
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *StopRunRequest) GetRunId() int64 {
@@ -255,7 +497,7 @@ type StopRunResponse struct {
 
 func (x *StopRunResponse) Reset() {
 	*x = StopRunResponse{}
-	mi := &file_generator_v1_generator_proto_msgTypes[4]
+	mi := &file_generator_v1_generator_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -267,7 +509,7 @@ func (x *StopRunResponse) String() string {
 func (*StopRunResponse) ProtoMessage() {}
 
 func (x *StopRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_generator_v1_generator_proto_msgTypes[4]
+	mi := &file_generator_v1_generator_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -280,7 +522,7 @@ func (x *StopRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRunResponse.ProtoReflect.Descriptor instead.
 func (*StopRunResponse) Descriptor() ([]byte, []int) {
-	return file_generator_v1_generator_proto_rawDescGZIP(), []int{4}
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{8}
 }
 
 type RetryRunRequest struct {
@@ -292,7 +534,7 @@ type RetryRunRequest struct {
 
 func (x *RetryRunRequest) Reset() {
 	*x = RetryRunRequest{}
-	mi := &file_generator_v1_generator_proto_msgTypes[5]
+	mi := &file_generator_v1_generator_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -304,7 +546,7 @@ func (x *RetryRunRequest) String() string {
 func (*RetryRunRequest) ProtoMessage() {}
 
 func (x *RetryRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_generator_v1_generator_proto_msgTypes[5]
+	mi := &file_generator_v1_generator_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -317,7 +559,7 @@ func (x *RetryRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryRunRequest.ProtoReflect.Descriptor instead.
 func (*RetryRunRequest) Descriptor() ([]byte, []int) {
-	return file_generator_v1_generator_proto_rawDescGZIP(), []int{5}
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RetryRunRequest) GetRunId() int64 {
@@ -336,7 +578,7 @@ type RetryRunResponse struct {
 
 func (x *RetryRunResponse) Reset() {
 	*x = RetryRunResponse{}
-	mi := &file_generator_v1_generator_proto_msgTypes[6]
+	mi := &file_generator_v1_generator_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -348,7 +590,7 @@ func (x *RetryRunResponse) String() string {
 func (*RetryRunResponse) ProtoMessage() {}
 
 func (x *RetryRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_generator_v1_generator_proto_msgTypes[6]
+	mi := &file_generator_v1_generator_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -361,14 +603,35 @@ func (x *RetryRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryRunResponse.ProtoReflect.Descriptor instead.
 func (*RetryRunResponse) Descriptor() ([]byte, []int) {
-	return file_generator_v1_generator_proto_rawDescGZIP(), []int{6}
+	return file_generator_v1_generator_proto_rawDescGZIP(), []int{10}
 }
 
 var File_generator_v1_generator_proto protoreflect.FileDescriptor
 
 const file_generator_v1_generator_proto_rawDesc = "" +
 	"\n" +
-	"\x1cgenerator/v1/generator.proto\x12\fgenerator.v1\"\xc2\x01\n" +
+	"\x1cgenerator/v1/generator.proto\x12\fgenerator.v1\"w\n" +
+	"\fPeakInterval\x12\x12\n" +
+	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
+	"\x02to\x18\x02 \x01(\tR\x02to\x12.\n" +
+	"\x10increase_percent\x18\x03 \x01(\x01H\x00R\x0fincreasePercent\x88\x01\x01B\x13\n" +
+	"\x11_increase_percent\"G\n" +
+	"\vDaySchedule\x128\n" +
+	"\tintervals\x18\x01 \x03(\v2\x1a.generator.v1.PeakIntervalR\tintervals\"\x9a\x01\n" +
+	"\vLoadProfile\x127\n" +
+	"\x04days\x18\x01 \x03(\v2#.generator.v1.LoadProfile.DaysEntryR\x04days\x1aR\n" +
+	"\tDaysEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12/\n" +
+	"\x05value\x18\x02 \x01(\v2\x19.generator.v1.DayScheduleR\x05value:\x028\x01\"\xdb\x02\n" +
+	"\fDefectConfig\x12;\n" +
+	"\x17failed_attempts_percent\x18\x01 \x01(\x01H\x00R\x15failedAttemptsPercent\x88\x01\x01\x12;\n" +
+	"\x17partial_records_percent\x18\x02 \x01(\x01H\x01R\x15partialRecordsPercent\x88\x01\x01\x122\n" +
+	"\x12duplicates_percent\x18\x03 \x01(\x01H\x02R\x11duplicatesPercent\x88\x01\x01\x125\n" +
+	"\x14late_records_percent\x18\x04 \x01(\x01H\x03R\x12lateRecordsPercent\x88\x01\x01B\x1a\n" +
+	"\x18_failed_attempts_percentB\x1a\n" +
+	"\x18_partial_records_percentB\x15\n" +
+	"\x13_duplicates_percentB\x17\n" +
+	"\x15_late_records_percent\"\xd7\x02\n" +
 	"\tRunConfig\x12\x17\n" +
 	"\x04seed\x18\x01 \x01(\x03H\x00R\x04seed\x88\x01\x01\x12\x1f\n" +
 	"\vvoice_count\x18\x02 \x01(\x05R\n" +
@@ -377,7 +640,11 @@ const file_generator_v1_generator_proto_rawDesc = "" +
 	"\n" +
 	"start_date\x18\x04 \x01(\tR\tstartDate\x12\x17\n" +
 	"\x04days\x18\x05 \x01(\x05H\x01R\x04days\x88\x01\x01\x12\x14\n" +
-	"\x05clean\x18\x06 \x01(\bR\x05cleanB\a\n" +
+	"\x05clean\x18\x06 \x01(\bR\x05clean\x12<\n" +
+	"\fload_profile\x18\a \x01(\v2\x19.generator.v1.LoadProfileR\vloadProfile\x124\n" +
+	"\adefects\x18\b \x01(\v2\x1a.generator.v1.DefectConfigR\adefects\x12\x1f\n" +
+	"\vuse_catalog\x18\t \x01(\bR\n" +
+	"useCatalogB\a\n" +
 	"\x05_seedB\a\n" +
 	"\x05_days\"a\n" +
 	"\x0fStartRunRequest\x12\x1d\n" +
@@ -409,29 +676,39 @@ func file_generator_v1_generator_proto_rawDescGZIP() []byte {
 	return file_generator_v1_generator_proto_rawDescData
 }
 
-var file_generator_v1_generator_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_generator_v1_generator_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_generator_v1_generator_proto_goTypes = []any{
-	(*RunConfig)(nil),        // 0: generator.v1.RunConfig
-	(*StartRunRequest)(nil),  // 1: generator.v1.StartRunRequest
-	(*StartRunResponse)(nil), // 2: generator.v1.StartRunResponse
-	(*StopRunRequest)(nil),   // 3: generator.v1.StopRunRequest
-	(*StopRunResponse)(nil),  // 4: generator.v1.StopRunResponse
-	(*RetryRunRequest)(nil),  // 5: generator.v1.RetryRunRequest
-	(*RetryRunResponse)(nil), // 6: generator.v1.RetryRunResponse
+	(*PeakInterval)(nil),     // 0: generator.v1.PeakInterval
+	(*DaySchedule)(nil),      // 1: generator.v1.DaySchedule
+	(*LoadProfile)(nil),      // 2: generator.v1.LoadProfile
+	(*DefectConfig)(nil),     // 3: generator.v1.DefectConfig
+	(*RunConfig)(nil),        // 4: generator.v1.RunConfig
+	(*StartRunRequest)(nil),  // 5: generator.v1.StartRunRequest
+	(*StartRunResponse)(nil), // 6: generator.v1.StartRunResponse
+	(*StopRunRequest)(nil),   // 7: generator.v1.StopRunRequest
+	(*StopRunResponse)(nil),  // 8: generator.v1.StopRunResponse
+	(*RetryRunRequest)(nil),  // 9: generator.v1.RetryRunRequest
+	(*RetryRunResponse)(nil), // 10: generator.v1.RetryRunResponse
+	nil,                      // 11: generator.v1.LoadProfile.DaysEntry
 }
 var file_generator_v1_generator_proto_depIdxs = []int32{
-	0, // 0: generator.v1.StartRunRequest.config:type_name -> generator.v1.RunConfig
-	1, // 1: generator.v1.GeneratorService.StartRun:input_type -> generator.v1.StartRunRequest
-	3, // 2: generator.v1.GeneratorService.StopRun:input_type -> generator.v1.StopRunRequest
-	5, // 3: generator.v1.GeneratorService.RetryRun:input_type -> generator.v1.RetryRunRequest
-	2, // 4: generator.v1.GeneratorService.StartRun:output_type -> generator.v1.StartRunResponse
-	4, // 5: generator.v1.GeneratorService.StopRun:output_type -> generator.v1.StopRunResponse
-	6, // 6: generator.v1.GeneratorService.RetryRun:output_type -> generator.v1.RetryRunResponse
-	4, // [4:7] is the sub-list for method output_type
-	1, // [1:4] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	0,  // 0: generator.v1.DaySchedule.intervals:type_name -> generator.v1.PeakInterval
+	11, // 1: generator.v1.LoadProfile.days:type_name -> generator.v1.LoadProfile.DaysEntry
+	2,  // 2: generator.v1.RunConfig.load_profile:type_name -> generator.v1.LoadProfile
+	3,  // 3: generator.v1.RunConfig.defects:type_name -> generator.v1.DefectConfig
+	4,  // 4: generator.v1.StartRunRequest.config:type_name -> generator.v1.RunConfig
+	1,  // 5: generator.v1.LoadProfile.DaysEntry.value:type_name -> generator.v1.DaySchedule
+	5,  // 6: generator.v1.GeneratorService.StartRun:input_type -> generator.v1.StartRunRequest
+	7,  // 7: generator.v1.GeneratorService.StopRun:input_type -> generator.v1.StopRunRequest
+	9,  // 8: generator.v1.GeneratorService.RetryRun:input_type -> generator.v1.RetryRunRequest
+	6,  // 9: generator.v1.GeneratorService.StartRun:output_type -> generator.v1.StartRunResponse
+	8,  // 10: generator.v1.GeneratorService.StopRun:output_type -> generator.v1.StopRunResponse
+	10, // 11: generator.v1.GeneratorService.RetryRun:output_type -> generator.v1.RetryRunResponse
+	9,  // [9:12] is the sub-list for method output_type
+	6,  // [6:9] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_generator_v1_generator_proto_init() }
@@ -440,13 +717,15 @@ func file_generator_v1_generator_proto_init() {
 		return
 	}
 	file_generator_v1_generator_proto_msgTypes[0].OneofWrappers = []any{}
+	file_generator_v1_generator_proto_msgTypes[3].OneofWrappers = []any{}
+	file_generator_v1_generator_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_generator_v1_generator_proto_rawDesc), len(file_generator_v1_generator_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
