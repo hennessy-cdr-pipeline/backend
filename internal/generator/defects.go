@@ -16,15 +16,24 @@ type defectPlan struct {
 	late              defectSampler
 }
 
-func newDefectPlan(voiceCount, smsCount int, rng *rand.Rand) *defectPlan {
+func newDefectPlan(voiceCount, smsCount int, rng *rand.Rand, cfg *DefectConfig) *defectPlan {
 	total := float64(voiceCount + smsCount)
-	return &defectPlan{
+	p := &defectPlan{
 		rng:               rng,
 		remainingFailures: min(voiceCount, int(math.Round(total*0.05)), int(total*0.08)),
 		partials:          defectSampler{blockSize: 67},
 		duplicates:        defectSampler{blockSize: 133},
 		late:              defectSampler{blockSize: 67},
 	}
+	if cfg != nil {
+		if v := cfg.FailedAttempts; v != nil {
+			p.remainingFailures = min(voiceCount, int(math.Round(total*(*v)/100)))
+		}
+		p.partials.setRate(cfg.PartialRecords, rng)
+		p.duplicates.setRate(cfg.Duplicates, rng)
+		p.late.setRate(cfg.LateRecords, rng)
+	}
+	return p
 }
 
 func (p *defectPlan) failCall(remainingCalls int) bool {
@@ -35,14 +44,33 @@ func (p *defectPlan) failCall(remainingCalls int) bool {
 	return true
 }
 
-// defectSampler chooses one random item per block of eligible records.
+// Preserve the seeded legacy block sampler when a rate is omitted.
+// For an explicit rate carry the fractional count between eligible records.
+// A random initial phase avoids always choosing the end of each block.
 type defectSampler struct {
+	percent   *float64
+	phase     float64
 	blockSize int
 	remaining int
 	selected  int
 }
 
+func (s *defectSampler) setRate(percent *float64, rng *rand.Rand) {
+	s.percent = percent
+	if percent != nil && *percent > 0 && *percent < 100 {
+		s.phase = rng.Float64() * 100
+	}
+}
+
 func (s *defectSampler) pick(rng *rand.Rand) bool {
+	if s.percent != nil {
+		s.phase += *s.percent
+		if s.phase >= 100 {
+			s.phase -= 100
+			return true
+		}
+		return false
+	}
 	if s.remaining == 0 {
 		s.remaining = s.blockSize
 		s.selected = rng.Intn(s.blockSize)

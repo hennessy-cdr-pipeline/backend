@@ -88,6 +88,13 @@ func ParseQuery(number, raw string) (Query, error) {
 		}
 		q.RunID = int64(id)
 	}
+	return parseFilters(q, v)
+}
+
+// parseFilters keeps service, direction, roaming and UTC boundaries consistent
+// between event pages and UDR aggregation.
+func parseFilters(q Query, v url.Values) (Query, error) {
+	var err error
 	if q.Service != "" && q.Service != "voice" && q.Service != "sms" {
 		return Query{}, errors.New("type must be voice or sms")
 	}

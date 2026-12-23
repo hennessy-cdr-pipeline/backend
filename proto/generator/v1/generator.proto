@@ -11,6 +11,28 @@ service GeneratorService {
   rpc RetryRun(RetryRunRequest) returns (RetryRunResponse);
 }
 
+message PeakInterval {
+  string from = 1;
+  string to = 2;
+  optional double increase_percent = 3;
+}
+
+message DaySchedule {
+  repeated PeakInterval intervals = 1;
+}
+
+message LoadProfile {
+  // Lowercase English weekday names in Moscow time.
+  map<string, DaySchedule> days = 1;
+}
+
+message DefectConfig {
+  optional double failed_attempts_percent = 1;
+  optional double partial_records_percent = 2;
+  optional double duplicates_percent = 3;
+  optional double late_records_percent = 4;
+}
+
 message RunConfig {
   optional int64 seed = 1;
   int32 voice_count = 2;
@@ -18,6 +40,10 @@ message RunConfig {
   string start_date = 4;
   optional int32 days = 5;
   bool clean = 6;
+  LoadProfile load_profile = 7;
+  DefectConfig defects = 8;
+  // REST runs pin the current catalog. Legacy gRPC clients keep CSV behavior.
+  bool use_catalog = 9;
 }
 
 message StartRunRequest {

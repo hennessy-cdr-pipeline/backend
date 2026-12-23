@@ -26,7 +26,7 @@ services:
     volumes:
       - ./db/init:/migrations:ro
     entrypoint: ["psql", "-h", "postgres", "-U", "cdr", "-d", "cdr", "-v", "ON_ERROR_STOP=1"]
-    command: ["-f", "/migrations/002-run-stages.sql", "-f", "/migrations/003-generator-requests.sql", "-f", "/migrations/004-mediation-storage.sql", "-f", "/migrations/005-mediation-deduplication.sql", "-f", "/migrations/006-mediation-events.sql", "-f", "/migrations/007-run-subscribers.sql", "-f", "/migrations/008-subscriber-details.sql"]
+    command: ["-f", "/migrations/002-run-stages.sql", "-f", "/migrations/003-generator-requests.sql", "-f", "/migrations/004-mediation-storage.sql", "-f", "/migrations/005-mediation-deduplication.sql", "-f", "/migrations/006-mediation-events.sql", "-f", "/migrations/007-run-subscribers.sql", "-f", "/migrations/008-subscriber-details.sql", "-f", "/migrations/009-subscriber-catalog.sql"]
 
   reporting:
     build:

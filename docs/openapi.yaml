@@ -3,10 +3,10 @@ openapi: 3.0.3
 
 info:
   title: Telecom Processing API
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    API управления генерацией и обработкой CDR,
-    получения агрегированных UDR и информации об абонентах.
+    Управление генерацией и обработкой CDR, справочником абонентов,
+    получение отдельных событий и агрегированных отчётов UDR.
 
 servers:
   - url: /
@@ -14,6 +14,8 @@ servers:
 tags:
   - name: Runs
     description: Управление запусками
+  - name: Events
+    description: Звонки и SMS после медиации
   - name: UDR
     description: Агрегированные данные об использовании услуг
   - name: Subscribers
@@ -27,21 +29,60 @@ paths:
       tags: [Runs]
       operationId: createRun
       summary: Создать и запустить генерацию
+      description: |
+        Передайте настройки одного прогона в `config`. Объект `load_profile`
+        задаёт пики активности по дням недели, а `defects` — доли дефектов.
+        Оба поля необязательны. Без них действуют штатные настройки генератора.
+
+        При создании нового прогона сервис сохраняет настройки и снимок
+        текущего справочника. Генератор и медиация используют этот снимок
+        даже при повторе этапа. Если справочник пуст, создать прогон нельзя (409).
+
+        Повтор запроса с тем же `request_id` и теми же настройками возвращает
+        тот же `run_id`. При изменении настроек укажите новый `request_id`,
+        иначе сервис вернёт 409.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateRunRequest'
-            example:
-              request_id: demo-2026-12-10-01
-              config:
-                seed: 42
-                voice_count: 1600
-                sms_count: 1600
-                start_date: '2026-04-01'
-                days: 30
-                clean: false
+            examples:
+              standard:
+                summary: Стандартный прогон на 30 дней
+                value:
+                  request_id: demo-2026-12-10-01
+                  config:
+                    seed: 42
+                    voice_count: 1600
+                    sms_count: 1600
+                    start_date: '2026-04-01'
+                    days: 30
+                    clean: false
+              weekly:
+                summary: Пики по дням недели и доли дефектов
+                value:
+                  request_id: weekly-2026-01
+                  config:
+                    seed: 42
+                    voice_count: 16000
+                    sms_count: 8000
+                    start_date: '2026-01-01'
+                    days: 365
+                    clean: false
+                    load_profile:
+                      monday:
+                        - { from: '08:00', to: '11:00', increase_percent: 20 }
+                        - { from: '17:00', to: '21:00', increase_percent: 50 }
+                      wednesday:
+                        - { from: '12:30', to: '14:00', increase_percent: 15 }
+                      sunday:
+                        - { from: '10:00', to: '12:00', increase_percent: 10 }
+                    defects:
+                      failed_attempts_percent: 4
+                      partial_records_percent: 2
+                      duplicates_percent: 0.5
+                      late_records_percent: 1
       responses:
         '202':
           description: Запуск принят в обработку
@@ -53,7 +94,14 @@ paths:
                 run_id: 17
                 status: running
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: Некорректные поля, время, пересечение интервалов или недопустимые проценты
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INVALID_REQUEST
+                message: Интервалы в config.load_profile.monday пересекаются
         '409':
           $ref: '#/components/responses/Conflict'
         '500':
@@ -73,7 +121,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-    /api/v1/runs/{run_id}:
+  /api/v1/runs/{run_id}:
     parameters:
       - $ref: '#/components/parameters/RunId'
 
@@ -81,6 +129,10 @@ paths:
       tags: [Runs]
       operationId: getRun
       summary: Получить информацию о запуске
+      description: |
+        Поле `config` содержит сохранённые настройки запуска, включая
+        `load_profile` и `defects`, если они были заданы. Для старых прогонов
+        без сохранённых настроек сервис читает доступные параметры из манифеста.
       responses:
         '200':
           description: Информация о запуске и его этапах
@@ -205,6 +257,91 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/runs/{run_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/RunId'
+    get:
+      tags: [Events]
+      operationId: listRunEvents
+      summary: Получить звонки и SMS одного прогона
+      description: |
+        Выдаёт события из cdr_events, когда оба этапа прогона завершились
+        со статусом succeeded. Дубликаты и отклонённые записи исключены.
+        Части звонка объединены в одно событие со временем начала первой
+        доступной части. Неуспешные попытки вызова включены.
+
+        Без фильтров доступны все события прогона, по одной странице за запрос.
+        Фильтры применяются совместно. Границы периода передаются только парой
+        в RFC 3339 с часовым поясом. Учитывается время начала события в [from, to).
+        Требуется from < to. При отсутствии совпадений возвращается 200
+        с пустым items и next_cursor со значением null.
+
+        Сервис сортирует события по возрастанию `start_time`, затем `record_id`.
+        Для первой страницы достаточно `GET /api/v1/runs/17/events?limit=100`.
+        Для следующей передайте значение `next_cursor` в параметре `cursor`
+        с тем же `run_id` и фильтрами. Значение null означает конец списка.
+        Некорректный курсор или смена прогона либо фильтров дают 400.
+      parameters:
+        - name: msisdn
+          in: query
+          description: Номер обслуживаемого абонента без знака +
+          schema:
+            $ref: '#/components/schemas/Msisdn'
+        - name: from
+          in: query
+          description: Начало периода включительно. Передаётся вместе с to.
+          schema:
+            type: string
+            format: date-time
+          example: '2026-04-01T00:00:00Z'
+        - name: to
+          in: query
+          description: Конец периода исключительно. Передаётся вместе с from.
+          schema:
+            type: string
+            format: date-time
+          example: '2026-05-01T00:00:00Z'
+        - $ref: '#/components/parameters/ServiceType'
+        - $ref: '#/components/parameters/Direction'
+        - $ref: '#/components/parameters/Roaming'
+        - name: limit
+          in: query
+          description: Максимальное число событий на странице
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: cursor
+          in: query
+          description: Непрозрачный курсор из предыдущего ответа. Пропустите для первой страницы.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Страница событий выбранного прогона
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Прогон с указанным run_id не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Генерация или медиация ещё не завершилась успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/v1/udr:
     get:
       tags: [UDR]
@@ -308,11 +445,113 @@ paths:
           $ref: '#/components/responses/InternalError'
 
   /api/v1/subscribers:
+    post:
+      tags: [Subscribers]
+      operationId: createSubscriber
+      summary: Добавить абонента с автоматическим или заданным номером
+      description: |
+        Все поля необязательны. Чтобы сервис заполнил их автоматически,
+        отправьте пустой JSON-объект `{}`. Тело запроса обязательно.
+
+        Если `msisdn` пропущен, сервис генерирует свободный номер в формате
+        `7XXXXXXXXXX`. Если `imsi` пропущен, сервис генерирует уникальный IMSI.
+        Для остальных пропущенных полей сервис использует MCC `250`, MNC `01`,
+        текущую дату по московскому времени и профиль `private`.
+        Сервис сохраняет явно заданные значения. Если указанный номер или IMSI
+        уже занят, сервис возвращает 409 без автоматической замены.
+        Если вместо значения передать `null` или пустую строку, сервис вернёт 400.
+
+        Сервис сохраняет все шесть полей в справочнике PostgreSQL.
+        Новый абонент сразу доступен по `GET /api/v1/subscribers/{msisdn}?scope=catalog`
+        и участвует в следующих прогонах. Снимки созданных ранее прогонов сохраняются.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSubscriberRequest'
+            examples:
+              automatic:
+                summary: Заполнить все поля автоматически
+                value: {}
+              profileOnly:
+                summary: Указать только профиль и сгенерировать номер
+                value:
+                  profile: business
+              minimal:
+                summary: Только номер телефона
+                value:
+                  msisdn: '79161234577'
+              withProfile:
+                summary: Номер и профиль поведения
+                value:
+                  msisdn: '79161234577'
+                  profile: business
+              full:
+                summary: Все поля заданы вручную
+                value:
+                  msisdn: '79161234577'
+                  imsi: '250011234567900'
+                  mcc: '250'
+                  mnc: '01'
+                  registration_date: '2026-01-15'
+                  profile: business
+      responses:
+        '201':
+          description: Абонент добавлен. Ответ содержит все шесть полей, включая заполненные сервисом.
+          headers:
+            Location:
+              description: Адрес созданного абонента в текущем справочнике
+              schema:
+                type: string
+              example: '/api/v1/subscribers/79161234577?scope=catalog'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscriber'
+              examples:
+                automatic:
+                  summary: Пример ответа на пустой объект при создании абонента 15 января 2026 года
+                  value:
+                    msisdn: '79161234577'
+                    imsi: '250011234567900'
+                    mcc: '250'
+                    mnc: '01'
+                    registration_date: '2026-01-15'
+                    profile: private
+                full:
+                  summary: Результат при передаче всех полей
+                  value:
+                    msisdn: '79161234577'
+                    imsi: '250011234567900'
+                    mcc: '250'
+                    mnc: '01'
+                    registration_date: '2026-01-15'
+                    profile: business
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: В справочнике уже есть указанный msisdn или imsi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: INVALID_STATE
+                message: Абонент с таким msisdn уже существует
+        '500':
+          $ref: '#/components/responses/InternalError'
+
     get:
       tags: [Subscribers]
       operationId: listSubscribers
       summary: Получить список абонентов
-      description: Данные из PostgreSQL для последнего прогона с успешными generation и mediation.
+      description: |
+        По умолчанию возвращает снимок последнего успешного прогона.
+        При scope=catalog возвращает текущий справочник даже до первого прогона.
+        Для пустого справочника возвращает 200 с пустым массивом items.
+      parameters:
+        - $ref: '#/components/parameters/SubscriberScope'
       responses:
         '200':
           description: Список абонентов
@@ -320,8 +559,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SubscriberList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '409':
-          description: Нет успешного прогона или в сохранённом справочнике отсутствуют необходимые данные
+          description: При scope=latest нет успешного прогона или данные снимка неполны
           content:
             application/json:
               schema:
@@ -337,7 +578,11 @@ paths:
       tags: [Subscribers]
       operationId: getSubscriber
       summary: Получить информацию об абоненте
-      description: Данные из PostgreSQL для последнего прогона с успешными generation и mediation.
+      description: |
+        Ищет номер в выбранном справочнике. Если в нём нет абонента,
+        возвращает 404 без поиска в других прогонах.
+      parameters:
+        - $ref: '#/components/parameters/SubscriberScope'
       responses:
         '200':
           description: Информация об абоненте
@@ -350,7 +595,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Нет успешного прогона или в сохранённом справочнике отсутствуют необходимые данные
+          description: При scope=latest нет успешного прогона или данные снимка неполны
           content:
             application/json:
               schema:
@@ -421,6 +666,18 @@ components:
         $ref: '#/components/schemas/Msisdn'
       example: '79161234567'
 
+    SubscriberScope:
+      name: scope
+      in: query
+      description: |
+        latest — снимок прогона с максимальным ID среди прогонов, где
+        generation и mediation имеют статус succeeded.
+        catalog — текущий справочник для будущих прогонов.
+      schema:
+        type: string
+        enum: [latest, catalog]
+        default: latest
+
     ServiceType:
       name: type
       in: query
@@ -467,8 +724,116 @@ components:
         - generation
         - mediation
 
+    PeakInterval:
+      type: object
+      additionalProperties: false
+      required: [from, to, increase_percent]
+      description: |
+        Интервал одного дня по московскому времени (UTC+3). Начало включено,
+        конец исключён. Конец должен быть строго позже начала. Интервал
+        через полночь разделите на две части в расписаниях соседних дней.
+      properties:
+        from:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+          description: Начало в формате HH:MM, от 00:00 до 23:59
+          example: '08:00'
+        to:
+          type: string
+          pattern: '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$'
+          description: Конец в формате HH:MM. Значение 24:00 означает конец суток.
+          example: '11:00'
+        increase_percent:
+          type: number
+          minimum: 0
+          description: |
+            Увеличение активности относительно базовой. Для роста на 20%
+            передайте 20, для удвоения активности передайте 100.
+          example: 20
+
+    DaySchedule:
+      type: array
+      uniqueItems: true
+      description: |
+        Интервалы одного дня в любом порядке. Соседние интервалы могут иметь
+        общую границу. Пересечение, повтор интервала или from >= to дают 400.
+        Пустой список оставляет базовую активность на весь день.
+      items:
+        $ref: '#/components/schemas/PeakInterval'
+
+    LoadProfile:
+      type: object
+      additionalProperties: false
+      description: |
+        Недельное расписание повторяется весь период генерации. Без load_profile
+        действуют прежние почасовые веса для будней и выходных.
+        Если load_profile передан, он заменяет штатное расписание. В пропущенные
+        дни и вне интервалов действует фиксированная базовая активность генератора.
+        Пустой объект задаёт равномерное распределение на всю неделю.
+
+        Внутри интервала вес минуты равен базовому весу, умноженному на
+        (1 + increase_percent / 100). Вероятность выбора минуты пропорциональна
+        её весу среди всех минут периода. Расписание одинаково для звонков
+        и SMS и сохраняет общее число событий voice_count и sms_count.
+      properties:
+        monday:
+          $ref: '#/components/schemas/DaySchedule'
+        tuesday:
+          $ref: '#/components/schemas/DaySchedule'
+        wednesday:
+          $ref: '#/components/schemas/DaySchedule'
+        thursday:
+          $ref: '#/components/schemas/DaySchedule'
+        friday:
+          $ref: '#/components/schemas/DaySchedule'
+        saturday:
+          $ref: '#/components/schemas/DaySchedule'
+        sunday:
+          $ref: '#/components/schemas/DaySchedule'
+
+    DefectConfig:
+      type: object
+      additionalProperties: false
+      description: |
+        Целевые доли в процентах. Значение 0 отключает конкретный дефект,
+        пропущенное поле сохраняет штатную настройку. Доли считаются
+        от разных групп записей и не обязаны давать в сумме 100.
+        Фактические доли зависят от округления и числа подходящих событий.
+        При clean=true все четыре дефекта отключены независимо от заданных долей.
+      properties:
+        failed_attempts_percent:
+          type: number
+          minimum: 0
+          maximum: 100
+          default: 5
+          description: Доля всех исходных событий. Неуспешными могут стать только звонки.
+        partial_records_percent:
+          type: number
+          minimum: 0
+          maximum: 100
+          default: 1.5
+          description: Доля успешных звонков длительностью от 300 секунд, разбиваемых на части
+        duplicates_percent:
+          type: number
+          minimum: 0
+          maximum: 100
+          default: 0.75
+          description: Доля уникальных CDR после разбиения, для которых создаётся копия
+        late_records_percent:
+          type: number
+          minimum: 0
+          maximum: 100
+          default: 1.5
+          description: Доля уникальных CDR после разбиения, поступающих с опозданием
+
     RunConfig:
       type: object
+      additionalProperties: false
+      description: |
+        Клиент передаёт и получает эти настройки в поле `config`.
+        Сервис сохраняет их в столбце `cdr_generation_runs.request_config`
+        типа JSONB и восстанавливает при повторе генерации.
+        Передавать `request_config` отдельным полем в запросе нельзя.
       required:
         - voice_count
         - sms_count
@@ -477,40 +842,52 @@ components:
         seed:
           type: integer
           format: int64
-          description: Seed генератора
+          description: Начальное значение генератора случайных чисел
+          default: 42
           example: 42
         voice_count:
           type: integer
           format: int32
           minimum: 0
+          description: Число вызовов за весь период до разбиения звонков и добавления дублей
           example: 1600
         sms_count:
           type: integer
           format: int32
           minimum: 0
+          description: Число SMS за весь период до добавления дублей
           example: 1600
         start_date:
           type: string
           format: date
+          description: Первый день генерации по московскому времени
           example: '2026-04-01'
         days:
           type: integer
           format: int32
           minimum: 30
           maximum: 365
+          default: 365
           example: 30
         clean:
           type: boolean
           default: false
+          description: При true отключает все дефекты CDR и сохраняет настройки нагрузки.
+        load_profile:
+          $ref: '#/components/schemas/LoadProfile'
+        defects:
+          $ref: '#/components/schemas/DefectConfig'
 
     CreateRunRequest:
       type: object
+      additionalProperties: false
       required:
         - config
       properties:
         request_id:
           type: string
           nullable: true
+          description: Ключ повтора запроса. Если ключ не указан, сервис создаёт его автоматически.
           example: demo-2026-12-10-01
         config:
           $ref: '#/components/schemas/RunConfig'
@@ -632,25 +1009,40 @@ components:
             - config
           properties:
             config:
-              $ref: '#/components/schemas/RunConfig'
+              oneOf:
+                - $ref: '#/components/schemas/RunConfig'
+                - $ref: '#/components/schemas/ManifestConfig'
       example:
-        run_id: 17
-        request_id: demo-2026-12-10-01
+        run_id: 18
+        request_id: weekly-2026-01
         seed: 42
         config:
           seed: 42
-          voice_count: 1600
-          sms_count: 1600
-          start_date: '2026-04-01'
-          days: 30
+          voice_count: 16000
+          sms_count: 8000
+          start_date: '2026-01-01'
+          days: 365
           clean: false
+          load_profile:
+            monday:
+              - { from: '08:00', to: '11:00', increase_percent: 20 }
+              - { from: '17:00', to: '21:00', increase_percent: 50 }
+            wednesday:
+              - { from: '12:30', to: '14:00', increase_percent: 15 }
+            sunday:
+              - { from: '10:00', to: '12:00', increase_percent: 10 }
+          defects:
+            failed_attempts_percent: 4
+            partial_records_percent: 2
+            duplicates_percent: 0.5
+            late_records_percent: 1
         created_at: '2026-12-10T09:00:00Z'
         stages:
           - stage: generation
             status: succeeded
             attempt: 1
-            records_count: 3307
-            files_count: 412
+            records_count: 24352
+            files_count: 730
             last_error: null
             updated_at: '2026-12-10T09:00:41Z'
           - stage: mediation
@@ -978,8 +1370,133 @@ components:
           items:
             $ref: '#/components/schemas/Udr'
 
+    Event:
+      type: object
+      description: Одно логическое событие после медиации
+      required:
+        - record_id
+        - msisdn
+        - type
+        - direction
+        - start_time
+        - duration_sec
+        - roaming
+        - cause_for_term
+      properties:
+        record_id:
+          type: string
+          minLength: 1
+          description: Уникальный в прогоне ID записи. Для составного звонка берётся ID первой доступной части.
+        msisdn:
+          $ref: '#/components/schemas/Msisdn'
+        type:
+          type: string
+          enum: [voice, sms]
+        direction:
+          type: string
+          enum: [incoming, outgoing]
+          description: Направление относительно обслуживаемого абонента
+        start_time:
+          type: string
+          format: date-time
+          description: Время начала события в UTC
+        duration_sec:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Длительность звонка в секундах. Для SMS и неуспешной попытки равна нулю.
+        roaming:
+          type: boolean
+        cause_for_term:
+          type: string
+          enum: [NORMAL_RELEASE, UNSUCCESSFUL_ATTEMPT, ABNORMAL_RELEASE, PARTIAL_RECORD]
+
+    EventList:
+      type: object
+      required: [run_id, items, next_cursor]
+      properties:
+        run_id:
+          type: integer
+          format: int64
+          minimum: 1
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/Event'
+        next_cursor:
+          type: string
+          nullable: true
+          minLength: 1
+          description: Курсор для следующей страницы или null, если больше событий нет
+      example:
+        run_id: 17
+        items:
+          - record_id: cdr-00000001
+            msisdn: '79161234567'
+            type: voice
+            direction: outgoing
+            start_time: '2026-04-15T12:30:00Z'
+            duration_sec: 120
+            roaming: false
+            cause_for_term: NORMAL_RELEASE
+          - record_id: cdr-00000002
+            msisdn: '79161234568'
+            type: sms
+            direction: incoming
+            start_time: '2026-04-15T12:35:00Z'
+            duration_sec: 0
+            roaming: true
+            cause_for_term: NORMAL_RELEASE
+        next_cursor: null
+
+    CreateSubscriberRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        Можно передать любую комбинацию полей или пустой объект `{}`.
+        Передавайте номер, IMSI и коды сети строками, чтобы сохранить ведущие нули.
+      properties:
+        msisdn:
+          type: string
+          pattern: '^7[0-9]{10}$'
+          description: |
+            Номер в формате 7XXXXXXXXXX без пробелов и знака +.
+            Если поле пропущено, сервис генерирует уникальный номер
+            в этом формате и возвращает его в поле msisdn ответа.
+          example: '79161234577'
+        imsi:
+          type: string
+          pattern: '^[0-9]{1,15}$'
+          description: Если поле пропущено, сервис генерирует уникальный IMSI.
+          example: '250011234567900'
+        mcc:
+          type: string
+          allOf:
+            - $ref: '#/components/schemas/Mcc'
+          default: '250'
+        mnc:
+          type: string
+          allOf:
+            - $ref: '#/components/schemas/Mnc'
+          default: '01'
+        registration_date:
+          type: string
+          format: date
+          description: Если поле пропущено, сервис использует дату создания абонента по Москве (UTC+3).
+          example: '2026-01-15'
+        profile:
+          type: string
+          allOf:
+            - $ref: '#/components/schemas/SubscriberProfile'
+          default: private
+
     SubscriberProfile:
       type: string
+      description: |
+        Профиль поведения абонента при генерации событий.
+        private — частный абонент, business — деловой, light_user — малоактивный,
+        roamer — часто в роуминге, heavy_user — активный.
       enum:
         - private
         - business

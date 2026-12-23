@@ -2,8 +2,16 @@ package reporting
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type subscriber struct {
@@ -36,6 +44,10 @@ LEFT JOIN cdr_run_subscribers s ON s.run_id = r.id
     AND ($1::text = '' OR s.msisdn = $1)
 ORDER BY s.msisdn`
 
+const catalogSQL = `
+SELECT msisdn,imsi,mcc,mnc,to_char(registration_date,'YYYY-MM-DD'),profile
+FROM cdr_subscribers WHERE $1::text='' OR msisdn=$1 ORDER BY msisdn`
+
 func (a pipelineAPI) subscribers(w http.ResponseWriter, r *http.Request) {
 	number := r.PathValue("msisdn")
 	if number != "" && !numberPattern.MatchString(number) {
@@ -44,7 +56,17 @@ func (a pipelineAPI) subscribers(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	rows, err := a.db.Query(ctx, subscriberDirectorySQL, number)
+	v, err := url.ParseQuery(r.URL.RawQuery)
+	scope := v.Get("scope")
+	if err != nil || len(v) > 1 || len(v) == 1 && (len(v["scope"]) != 1 || (scope != "catalog" && scope != "latest")) {
+		apiError(w, 400, "scope must be latest or catalog")
+		return
+	}
+	query := subscriberDirectorySQL
+	if scope == "catalog" {
+		query = catalogSQL
+	}
+	rows, err := a.db.Query(ctx, query, number)
 	if err != nil {
 		pipelineError(w, err)
 		return
@@ -74,7 +96,7 @@ func (a pipelineAPI) subscribers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case !foundRun:
+	case !foundRun && scope != "catalog":
 		apiError(w, 409, ErrNoSuccessfulRun.Error())
 	case number == "":
 		respond(w, 200, map[string]any{"items": items})
@@ -83,4 +105,108 @@ func (a pipelineAPI) subscribers(w http.ResponseWriter, r *http.Request) {
 	default:
 		respond(w, 200, items[0])
 	}
+}
+
+var (
+	catalogNumber = regexp.MustCompile(`^7[0-9]{10}$`)
+	mccPattern    = regexp.MustCompile(`^[0-9]{3}$`)
+	mncPattern    = regexp.MustCompile(`^[0-9]{2,3}$`)
+)
+
+func newSubscriber(fields map[string]string) (subscriber, error) {
+	s := subscriber{MCC: "250", MNC: "01", Profile: "private"}
+	if fields == nil {
+		return s, errors.New("expected a JSON object")
+	}
+	for key, v := range fields {
+		if v == "" {
+			return s, fmt.Errorf("%s cannot be null or empty", key)
+		}
+		switch key {
+		case "msisdn":
+			s.MSISDN = v
+		case "imsi":
+			s.IMSI = v
+		case "mcc":
+			s.MCC = v
+		case "mnc":
+			s.MNC = v
+		case "registration_date":
+			date, err := time.Parse(time.DateOnly, v)
+			if err != nil || date.Year() < 1 {
+				return s, errors.New("invalid registration_date")
+			}
+			s.RegistrationDate = v
+		case "profile":
+			s.Profile = v
+		default:
+			return s, fmt.Errorf("unknown subscriber field %q", key)
+		}
+	}
+	if s.MSISDN != "" && !catalogNumber.MatchString(s.MSISDN) {
+		return s, errors.New("msisdn must match 7XXXXXXXXXX")
+	}
+	if s.IMSI != "" && !numberPattern.MatchString(s.IMSI) {
+		return s, errors.New("invalid imsi")
+	}
+	if !mccPattern.MatchString(s.MCC) || !mncPattern.MatchString(s.MNC) {
+		return s, errors.New("invalid mcc or mnc")
+	}
+	switch s.Profile {
+	case "private", "business", "roamer", "heavy_user", "light_user":
+	default:
+		return s, errors.New("invalid profile")
+	}
+	return s, nil
+}
+
+func (a pipelineAPI) createSubscriber(w http.ResponseWriter, r *http.Request) {
+	var fields map[string]string
+	if !decodeRequest(w, r, &fields) {
+		return
+	}
+	s, err := newSubscriber(fields)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	// Let PostgreSQL decide uniqueness atomically, including concurrent POSTs.
+	// Retry a collision only when the conflicting value was generated here.
+	for range 10 {
+		if fields["msisdn"] == "" {
+			s.MSISDN = fmt.Sprintf("7%010d", rand.Uint64N(10_000_000_000))
+		}
+		if fields["imsi"] == "" {
+			prefix := s.MCC + s.MNC
+			suffix := fmt.Sprintf("%010d", rand.Uint64N(10_000_000_000))
+			s.IMSI = prefix + suffix[:15-len(prefix)]
+		}
+		err = a.db.QueryRow(ctx, `INSERT INTO cdr_subscribers
+            (msisdn,imsi,mcc,mnc,registration_date,profile)
+            VALUES ($1,$2,$3,$4,coalesce(nullif($5::text,'')::date,
+                    (now() AT TIME ZONE 'Europe/Moscow')::date),$6)
+            RETURNING to_char(registration_date,'YYYY-MM-DD')`,
+			s.MSISDN, s.IMSI, s.MCC, s.MNC, s.RegistrationDate, s.Profile).Scan(&s.RegistrationDate)
+		if err == nil {
+			w.Header().Set("Location", "/api/v1/subscribers/"+s.MSISDN+"?scope=catalog")
+			respond(w, http.StatusCreated, s)
+			return
+		}
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+			pipelineError(w, err)
+			return
+		}
+		field := "msisdn"
+		if strings.Contains(pgErr.ConstraintName, "imsi") {
+			field = "imsi"
+		}
+		if fields[field] != "" {
+			apiError(w, 409, "subscriber with this "+field+" already exists")
+			return
+		}
+	}
+	apiError(w, 500, "could not allocate a unique subscriber")
 }
