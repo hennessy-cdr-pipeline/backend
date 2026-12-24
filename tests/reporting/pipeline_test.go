@@ -251,8 +251,9 @@ func TestPipelineRunsPostgres(t *testing.T) {
 	err = f.pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM cdr_generated_records WHERE run_id=$1)=14
 		AND (SELECT count(*) FROM cdr_generated_records WHERE run_id=$1 AND cause_for_term='UNSUCCESSFUL_ATTEMPT')=10
-		AND EXISTS(SELECT FROM cdr_run_subscribers WHERE run_id=$1 AND msisdn=$3 AND profile='roamer')
-		AND NOT EXISTS(SELECT FROM cdr_run_subscribers WHERE run_id=$1 AND msisdn=$2)`, created.ID, addedLater, initial).Scan(&restored)
+		AND NOT EXISTS(SELECT FROM cdr_run_subscribers WHERE run_id=$1)
+		AND EXISTS(SELECT FROM cdr_subscribers_for_run($1) WHERE msisdn=$3 AND profile='roamer')
+		AND NOT EXISTS(SELECT FROM cdr_subscribers_for_run($1) WHERE msisdn=$2)`, created.ID, addedLater, initial).Scan(&restored)
 	if err != nil || !restored {
 		t.Fatalf("retry lost options or changed catalog: %v", err)
 	}

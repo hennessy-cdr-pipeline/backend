@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -40,8 +41,7 @@ SELECT coalesce(s.msisdn, ''), coalesce(s.imsi, ''),
        coalesce(to_char(s.registration_date, 'YYYY-MM-DD'), ''),
        coalesce(s.profile, '')
 FROM latest r
-LEFT JOIN cdr_run_subscribers s ON s.run_id = r.id
-    AND ($1::text = '' OR s.msisdn = $1)
+LEFT JOIN cdr_subscribers_for_run(r.id) s ON ($1::text = '' OR s.msisdn = $1)
 ORDER BY s.msisdn`
 
 const catalogSQL = `
@@ -209,4 +209,48 @@ func (a pipelineAPI) createSubscriber(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	apiError(w, 500, "could not allocate a unique subscriber")
+}
+
+func (a pipelineAPI) deleteSubscriber(w http.ResponseWriter, r *http.Request) {
+	number := r.PathValue("msisdn")
+	if !catalogNumber.MatchString(number) {
+		apiError(w, 400, "msisdn must match 7XXXXXXXXXX")
+		return
+	}
+	// The Location returned by POST includes scope=catalog. Never allow
+	// a request addressing the historical directory to change the live one.
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(params) > 1 || len(params) == 1 && (len(params["scope"]) != 1 || params.Get("scope") != "catalog") {
+		apiError(w, 400, "only the current catalog can be changed")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	var found bool
+	err = pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
+		// Wait for any run registration before deciding whether history is needed.
+		if _, err := tx.Exec(ctx, "LOCK TABLE cdr_subscribers IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `WITH removed AS (
+            DELETE FROM cdr_subscribers WHERE msisdn=$1 RETURNING *
+        ), initialized AS (
+            INSERT INTO cdr_catalog_initialized SELECT true FROM removed ON CONFLICT DO NOTHING
+        ), archived AS (
+            INSERT INTO cdr_subscriber_history
+                (msisdn,imsi,mcc,mnc,registration_date,profile,added_version,removed_version)
+            SELECT msisdn,imsi,mcc,mnc,registration_date,profile,added_version,nextval('cdr_catalog_version_seq')
+            FROM removed
+            WHERE EXISTS (SELECT FROM cdr_generation_runs WHERE catalog_version >= removed.added_version)
+        )
+        SELECT EXISTS (SELECT FROM removed)`, number).Scan(&found)
+	})
+	switch {
+	case err != nil:
+		pipelineError(w, err)
+	case !found:
+		apiError(w, 404, "subscriber not found")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }

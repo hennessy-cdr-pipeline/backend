@@ -53,5 +53,5 @@ duplicate_events AS (
 )
 SELECT r.ready, coalesce(s.mcc,''), coalesce(s.mnc,''), totals.*
 FROM report_run r
-LEFT JOIN cdr_run_subscribers s ON s.run_id=r.id AND s.msisdn=$2
+LEFT JOIN cdr_subscribers_for_run(r.id) s ON s.msisdn=$2
 CROSS JOIN totals
