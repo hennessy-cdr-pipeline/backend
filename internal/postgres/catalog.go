@@ -12,11 +12,15 @@ import (
 
 var ErrEmptyCatalog = errors.New("справочник абонентов пуст")
 
-// SeedCatalog imports the existing six-column CSV only on an empty installation.
-// A populated catalog is authoritative even when the file is absent or changed.
+// SeedCatalog runs once. Failed imports roll back the initialization marker.
+// Deleting the last subscriber must not re-enable the CSV import.
 func (s *Store) SeedCatalog(ctx context.Context, path string) error {
 	return pgx.BeginFunc(ctx, s.conn, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "LOCK TABLE cdr_subscribers IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, "INSERT INTO cdr_catalog_initialized VALUES (true) ON CONFLICT DO NOTHING")
+		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
 		var populated bool
@@ -35,9 +39,14 @@ func (s *Store) SeedCatalog(ctx context.Context, path string) error {
 }
 
 func pinCatalog(ctx context.Context, tx pgx.Tx, runID int64) error {
-	tag, err := tx.Exec(ctx, `INSERT INTO cdr_run_subscribers
-        (run_id,msisdn,imsi,mcc,mnc,registration_date,profile)
-        SELECT $1,msisdn,imsi,mcc,mnc,registration_date,profile FROM cdr_subscribers`, runID)
+	// Wait for pending catalog writes before taking the version. The lock
+	// lasts only until run registration commits, not throughout generation.
+	if _, err := tx.Exec(ctx, "LOCK TABLE cdr_subscribers IN SHARE MODE"); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE cdr_generation_runs
+        SET catalog_version = nextval('cdr_catalog_version_seq')
+        WHERE id=$1 AND EXISTS (SELECT FROM cdr_subscribers)`, runID)
 	if err != nil {
 		return err
 	}
@@ -58,7 +67,7 @@ func (b ServiceRuns) snapshot(ctx context.Context, runID int64) (*bytes.Buffer, 
 	var data bytes.Buffer
 	sql := fmt.Sprintf(`COPY (SELECT msisdn,imsi,mcc,mnc,
         to_char(registration_date,'YYYY-MM-DD') AS registration_date,profile
-        FROM cdr_run_subscribers WHERE run_id=%d ORDER BY msisdn)
+        FROM cdr_subscribers_for_run(%d) ORDER BY msisdn)
         TO STDOUT WITH (FORMAT CSV, HEADER)`, runID)
 	tag, err := s.conn.PgConn().CopyTo(ctx, &data, sql)
 	if err != nil {

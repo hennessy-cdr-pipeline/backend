@@ -116,8 +116,7 @@ SELECT
 
 FROM report_run r
 
-LEFT JOIN cdr_run_subscribers s
-    ON s.run_id = r.id
+LEFT JOIN cdr_subscribers_for_run(r.id) s ON true
 
 LEFT JOIN selected e
     ON e.served_msisdn = s.msisdn

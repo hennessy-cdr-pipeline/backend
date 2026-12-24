@@ -44,6 +44,7 @@ func (p Pipeline) register(mux *http.ServeMux, db *pgxpool.Pool) {
 	mux.HandleFunc("POST /api/v1/subscribers", a.createSubscriber)
 	mux.HandleFunc("GET /api/v1/subscribers", a.subscribers)
 	mux.HandleFunc("GET /api/v1/subscribers/{msisdn}", a.subscribers)
+	mux.HandleFunc("DELETE /api/v1/subscribers/{msisdn}", a.deleteSubscriber)
 }
 
 func withRunID(next func(http.ResponseWriter, *http.Request, int64)) http.HandlerFunc {

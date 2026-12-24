@@ -47,11 +47,11 @@ type Subscriber struct {
 	Profile          pgtype.Text
 }
 
-// RunSubscribers pins the same directory for all files and retries of a run.
-// ClaimMediation holds the run lock and COPY publishes all rows atomically.
+// Every attempt reads the same version. Only unversioned imports may
+// load their external CSV directory when no rows are available.
 func (a MediationAttempt) RunSubscribers(ctx context.Context, load func() (map[string]Subscriber, error)) (map[string]Subscriber, error) {
 	rows, err := a.conn.Query(ctx, `SELECT msisdn, imsi, mcc, mnc, registration_date, profile
-		FROM cdr_run_subscribers WHERE run_id=$1`, a.RunID)
+		FROM cdr_subscribers_for_run($1)`, a.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +67,13 @@ func (a MediationAttempt) RunSubscribers(ctx context.Context, load func() (map[s
 	}
 	if err := rows.Err(); err != nil || len(subs) > 0 {
 		return subs, err
+	}
+	var versioned bool
+	if err := a.conn.QueryRow(ctx, "SELECT catalog_version IS NOT NULL FROM cdr_generation_runs WHERE id=$1", a.RunID).Scan(&versioned); err != nil {
+		return nil, err
+	}
+	if versioned {
+		return nil, ErrEmptyCatalog
 	}
 	subs, err = load()
 	if err != nil {
