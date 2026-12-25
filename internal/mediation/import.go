@@ -162,15 +162,32 @@ func (w Importer) processRun(ctx context.Context, id int64, manifest []byte, cou
 	}
 	defer os.RemoveAll(tmp)
 	opts := Options{SubscribersPath: w.Subscribers, AcceptedDir: filepath.Join(tmp, "clean"), RejectedDir: filepath.Join(tmp, "rejected")}
-	known := make(map[string]string)
+	var batchStore batchFileStore
+	// Use the transactional path for PostgreSQL. Custom FileStore adapters
+	// retain their SaveFile and FileOutput callbacks.
+	switch s := store.(type) {
+	case *postgres.Store:
+		batchStore = s
+	case postgres.MediationAttempt:
+		batchStore = s
+	}
+	var known map[string]recordFingerprint
+	if batchStore == nil {
+		known = make(map[string]recordFingerprint)
+	}
 	for _, dir := range []string{opts.AcceptedDir, opts.RejectedDir} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return err
 		}
 	}
-	// Seed the run index before processing any uncommitted file.
 	for _, receipt := range receipts {
-		if err := restoreFile(ctx, store, opts, receipt, known); err != nil {
+		var err error
+		if batchStore != nil {
+			err = restoreBatchedFile(ctx, batchStore, opts, receipt)
+		} else {
+			err = restoreFile(ctx, store, opts, receipt, known)
+		}
+		if err != nil {
 			return fmt.Errorf("restore %s: %w", receipt.Name, err)
 		}
 	}
@@ -185,7 +202,18 @@ func (w Importer) processRun(ctx context.Context, id int64, manifest []byte, cou
 			}
 			continue
 		}
-		data, err := readRegular(filepath.Join(w.Input, name, f.Name))
+		path := filepath.Join(w.Input, name, f.Name)
+		if batchStore != nil {
+			result, receivedAt, err := importBatches(ctx, batchStore, id, path, f, opts, subs)
+			if err != nil {
+				return fmt.Errorf("%s: %w", f.Name, err)
+			}
+			if err := appendJournal(opts.AcceptedDir, result, receivedAt); err != nil {
+				return err
+			}
+			continue
+		}
+		data, err := readRegular(path)
 		if err != nil {
 			return err
 		}
