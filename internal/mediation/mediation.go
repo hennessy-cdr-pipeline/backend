@@ -85,7 +85,7 @@ func ProcessFile(path string, opts Options) (Result, error) {
 }
 
 // Automatic imports share the record index only within one run.
-func processCSV(name string, data []byte, opts Options, subs map[string]postgres.Subscriber, knownRecords map[string]string, file *postgres.IngestedFile) (Result, error) {
+func processCSV(name string, data []byte, opts Options, subs map[string]postgres.Subscriber, knownRecords map[string]recordFingerprint, file *postgres.IngestedFile) (Result, error) {
 	result := Result{File: name}
 	sum := sha256.Sum256(data)
 	result.Checksum = hex.EncodeToString(sum[:])
@@ -159,20 +159,14 @@ func processCSV(name string, data []byte, opts Options, subs map[string]postgres
 			}
 			continue
 		}
-		record := make(map[string]string, len(columns))
-		for _, key := range columns {
-			record[key] = strings.TrimSpace(row[indices[key]])
-		}
-		if reason := normalizeValidate(record, subs); reason != "" {
+		record, reason := normalizeRow(row, indices, subs)
+		if reason != "" {
 			if err := reject(reason); err != nil {
 				return result, err
 			}
 			continue
 		}
-		out := make([]string, len(columns))
-		for i, key := range columns {
-			out[i] = record[key]
-		}
+		out := orderedRow(record)
 		content := rowFingerprint(out)
 		if previous, exists := knownRecords[record["record_id"]]; exists {
 			if previous == content {
@@ -215,12 +209,33 @@ func processCSV(name string, data []byte, opts Options, subs map[string]postgres
 	return result, nil
 }
 
+func normalizeRow(row []string, indices map[string]int, subs map[string]postgres.Subscriber) (map[string]string, string) {
+	record := make(map[string]string, len(columns))
+	for _, key := range columns {
+		record[key] = strings.TrimSpace(row[indices[key]])
+	}
+	if reason := normalizeValidate(record, subs); reason != "" {
+		return nil, reason
+	}
+	return record, ""
+}
+
+func orderedRow(record map[string]string) []string {
+	out := make([]string, len(columns))
+	for i, key := range columns {
+		out[i] = record[key]
+	}
+	return out
+}
+
 func outputPaths(opts Options, r Result) (string, string) {
 	base := strings.TrimSuffix(r.File, filepath.Ext(r.File)) + "_" + r.Checksum[:12]
 	return filepath.Join(opts.AcceptedDir, base+".csv"), filepath.Join(opts.RejectedDir, base+"_rejected.csv")
 }
 
-func rowFingerprint(row []string) string {
+type recordFingerprint [sha256.Size]byte
+
+func rowFingerprint(row []string) recordFingerprint {
 	// The transport filename can change when an event is delivered again.
 	if len(row) == len(columns) {
 		row = append([]string(nil), row...)
@@ -231,12 +246,11 @@ func rowFingerprint(row []string) string {
 		}
 	}
 	b, _ := json.Marshal(row)
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	return sha256.Sum256(b)
 }
 
-func loadAcceptedRecords(dir string) (map[string]string, error) {
-	known := map[string]string{}
+func loadAcceptedRecords(dir string) (map[string]recordFingerprint, error) {
+	known := make(map[string]recordFingerprint)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err

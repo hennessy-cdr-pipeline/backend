@@ -71,46 +71,8 @@ func (s *Store) saveFile(ctx context.Context, runID int64, file *IngestedFile, a
 			return err
 		}
 
-		raw := pgx.CopyFromSlice(len(file.Rows), func(i int) ([]any, error) {
-			row := file.Rows[i]
-			var duplicateID any
-			if row.DuplicateRecordID != "" {
-				duplicateID = row.DuplicateRecordID
-			}
-			return []any{id, int64(i + 2), row.Raw, duplicateID != nil, duplicateID}, nil
-		})
-		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_raw"}, []string{"file_id", "row_number", "raw_record", "is_duplicate", "duplicate_record_id"}, raw); err != nil {
-			return fmt.Errorf("copy raw: %w", err)
-		}
-
-		clean := make([][]any, 0, accepted)
-		rejects := make([][]any, 0, rejected)
-		for i, row := range file.Rows {
-			number := int64(i + 2)
-			if row.Clean != nil {
-				values, err := cleanValues(runID, id, number, row.Clean)
-				if err != nil {
-					return fmt.Errorf("row %d: %w", number, err)
-				}
-				clean = append(clean, values)
-			} else if row.Rejection != "" {
-				rejects = append(rejects, []any{id, number, row.Rejection})
-			}
-		}
-		if len(clean) > 0 {
-			if _, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_clean"}, []string{
-				"run_id", "file_id", "row_number", "record_id", "record_type", "served_imsi", "served_msisdn",
-				"calling_number", "called_number", "start_time", "duration_sec", "cause_for_term",
-				"mcc", "mnc", "lac", "cell_id", "recording_entity", "charging_id", "sequence_number",
-				"partial_type", "ingest_time", "source_file", "roaming_flag", "partner_plmn",
-			}, pgx.CopyFromRows(clean)); err != nil {
-				return fmt.Errorf("copy clean: %w", err)
-			}
-		}
-		if len(rejects) > 0 {
-			if _, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_rejected"}, []string{"file_id", "row_number", "rejection_reason"}, pgx.CopyFromRows(rejects)); err != nil {
-				return fmt.Errorf("copy rejected: %w", err)
-			}
+		if err := copyIngestedRows(ctx, tx, runID, id, 2, file.Rows); err != nil {
+			return err
 		}
 		// Check after COPY so a cancellation during a large file can roll back
 		// that file without blocking the RPC for the duration of the write.
@@ -119,6 +81,51 @@ func (s *Store) saveFile(ctx context.Context, runID int64, file *IngestedFile, a
 		}
 		return nil
 	})
+}
+
+func copyIngestedRows(ctx context.Context, tx pgx.Tx, runID, id, first int64, batch []IngestedRow) error {
+	raw := pgx.CopyFromSlice(len(batch), func(i int) ([]any, error) {
+		row := batch[i]
+		var duplicateID any
+		if row.DuplicateRecordID != "" {
+			duplicateID = row.DuplicateRecordID
+		}
+		return []any{id, first + int64(i), row.Raw, duplicateID != nil, duplicateID}, nil
+	})
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_raw"}, []string{"file_id", "row_number", "raw_record", "is_duplicate", "duplicate_record_id"}, raw); err != nil {
+		return fmt.Errorf("copy raw: %w", err)
+	}
+
+	clean := make([][]any, 0, len(batch))
+	var rejects [][]any
+	for i, row := range batch {
+		number := first + int64(i)
+		if row.Clean != nil {
+			values, err := cleanValues(runID, id, number, row.Clean)
+			if err != nil {
+				return fmt.Errorf("row %d: %w", number, err)
+			}
+			clean = append(clean, values)
+		} else if row.Rejection != "" {
+			rejects = append(rejects, []any{id, number, row.Rejection})
+		}
+	}
+	if len(clean) > 0 {
+		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_clean"}, []string{
+			"run_id", "file_id", "row_number", "record_id", "record_type", "served_imsi", "served_msisdn",
+			"calling_number", "called_number", "start_time", "duration_sec", "cause_for_term",
+			"mcc", "mnc", "lac", "cell_id", "recording_entity", "charging_id", "sequence_number",
+			"partial_type", "ingest_time", "source_file", "roaming_flag", "partner_plmn",
+		}, pgx.CopyFromRows(clean)); err != nil {
+			return fmt.Errorf("copy clean: %w", err)
+		}
+	}
+	if len(rejects) > 0 {
+		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"cdr_rejected"}, []string{"file_id", "row_number", "rejection_reason"}, pgx.CopyFromRows(rejects)); err != nil {
+			return fmt.Errorf("copy rejected: %w", err)
+		}
+	}
+	return nil
 }
 
 func cleanValues(runID, id, number int64, r map[string]string) ([]any, error) {

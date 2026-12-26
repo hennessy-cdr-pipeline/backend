@@ -34,31 +34,55 @@ func (s *Store) Receipts(ctx context.Context, runID int64) ([]Receipt, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Receipt])
 }
 
-// FileOutput restores the committed result without running validation again.
-// Match the column order and canonical UTC format of the clean CSV writer.
-func (s *Store) FileOutput(ctx context.Context, fileID int64) (FileOutput, error) {
-	var out FileOutput
-	rows, err := s.conn.Query(ctx, `SELECT ARRAY[
+const cleanOutputSQL = `SELECT ARRAY[
         record_id,record_type,served_imsi,served_msisdn,calling_number,called_number,
         rtrim(rtrim(to_char(start_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US'),'0'),'.') || 'Z',
         duration_sec::text,cause_for_term,mcc,mnc,lac,cell_id,recording_entity,charging_id,
         sequence_number::text,partial_type,
         rtrim(rtrim(to_char(ingest_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US'),'0'),'.') || 'Z',
-        source_file,roaming_flag::text,partner_plmn]
-        FROM cdr_clean WHERE file_id=$1 ORDER BY row_number`, fileID)
+        source_file,roaming_flag::text,partner_plmn] FROM cdr_clean`
+
+// FileOutput collects the streamed result for callers that need it in memory.
+func (s *Store) FileOutput(ctx context.Context, fileID int64) (FileOutput, error) {
+	var out FileOutput
+	err := s.StreamFileOutput(ctx, fileID, func(row []string) error {
+		out.Clean = append(out.Clean, row)
+		return nil
+	}, func(row RejectedRow) error {
+		out.Rejected = append(out.Rejected, row)
+		return nil
+	})
+	return out, err
+}
+
+// StreamFileOutput returns canonical rows in their original file order.
+func (s *Store) StreamFileOutput(ctx context.Context, fileID int64, clean func([]string) error, rejected func(RejectedRow) error) error {
+	rows, err := s.conn.Query(ctx, cleanOutputSQL+` WHERE file_id=$1 ORDER BY row_number`, fileID)
 	if err != nil {
-		return out, err
+		return err
 	}
-	out.Clean, err = pgx.CollectRows(rows, pgx.RowTo[[]string])
-	if err != nil {
-		return out, err
+	if err := visitRows(rows, pgx.RowTo[[]string], clean); err != nil {
+		return err
 	}
 	rows, err = s.conn.Query(ctx, `SELECT raw_record,rejection_reason
-        FROM cdr_rejected JOIN cdr_raw USING (file_id,row_number)
-        WHERE file_id=$1 ORDER BY row_number`, fileID)
+		FROM cdr_rejected JOIN cdr_raw USING (file_id,row_number)
+		WHERE file_id=$1 ORDER BY row_number`, fileID)
 	if err != nil {
-		return out, err
+		return err
 	}
-	out.Rejected, err = pgx.CollectRows(rows, pgx.RowToStructByPos[RejectedRow])
-	return out, err
+	return visitRows(rows, pgx.RowToStructByPos[RejectedRow], rejected)
+}
+
+func visitRows[T any](rows pgx.Rows, scan pgx.RowToFunc[T], visit func(T) error) error {
+	defer rows.Close()
+	for rows.Next() {
+		row, err := scan(rows)
+		if err != nil {
+			return err
+		}
+		if err := visit(row); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }

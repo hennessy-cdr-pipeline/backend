@@ -71,16 +71,30 @@ func (a MediationAttempt) SaveFile(ctx context.Context, id int64, file *Ingested
 
 // During recovery there may be many files to restore before the first write.
 func (a MediationAttempt) FileOutput(ctx context.Context, fileID int64) (FileOutput, error) {
+	if err := a.checkRunning(ctx); err != nil {
+		return FileOutput{}, err
+	}
+	return a.Store.FileOutput(ctx, fileID)
+}
+
+func (a MediationAttempt) StreamFileOutput(ctx context.Context, fileID int64, clean func([]string) error, rejected func(RejectedRow) error) error {
+	if err := a.checkRunning(ctx); err != nil {
+		return err
+	}
+	return a.Store.StreamFileOutput(ctx, fileID, clean, rejected)
+}
+
+func (a MediationAttempt) checkRunning(ctx context.Context) error {
 	var running bool
 	err := a.conn.QueryRow(ctx, `SELECT EXISTS (SELECT FROM cdr_run_stages
         WHERE run_id=$1 AND stage='mediation' AND status='running' AND attempt=$2)`, a.RunID, a.Attempt).Scan(&running)
 	if err != nil {
-		return FileOutput{}, err
+		return err
 	}
 	if !running {
-		return FileOutput{}, ErrStageTransition
+		return ErrStageTransition
 	}
-	return a.Store.FileOutput(ctx, fileID)
+	return nil
 }
 
 func lockMediation(ctx context.Context, tx pgx.Tx, id int64, attempt int) error {

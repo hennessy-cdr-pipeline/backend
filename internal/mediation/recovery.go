@@ -42,7 +42,7 @@ func checkManifest(files []manifestFile, counts postgres.StageResult, receipts [
 	return committed, nil
 }
 
-func restoreFile(ctx context.Context, store FileStore, opts Options, receipt postgres.Receipt, known map[string]string) error {
+func restoreFile(ctx context.Context, store FileStore, opts Options, receipt postgres.Receipt, known map[string]recordFingerprint) error {
 	output, err := store.FileOutput(ctx, receipt.ID)
 	if err != nil {
 		return err

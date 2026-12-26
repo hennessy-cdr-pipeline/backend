@@ -275,7 +275,12 @@ func fieldCalledNumber(recordType string, s subscriber, sequence int) string {
 	}
 	return fieldOtherNumber(sequence)
 }
-func fieldOtherNumber(sequence int) string { return fmt.Sprintf("7900%07d", sequence) }
+func fieldOtherNumber(sequence int) string {
+	// Preserve the original numbers while keeping the suffix within ten digits.
+	const firstSuffix = 9_000_000_000
+	const suffixCount = 10_000_000_000
+	return fmt.Sprintf("7%010d", (firstSuffix+uint64(sequence))%suffixCount)
+}
 func fieldDurationSec(recordType string, rng *rand.Rand) int {
 	if recordType == "SMS_MO" || recordType == "SMS_MT" {
 		return 0

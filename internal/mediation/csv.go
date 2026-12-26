@@ -22,7 +22,11 @@ func newCDRReader(data []byte) *cdrReader {
 }
 
 func (r *cdrReader) readHeader() ([]string, map[string]int, error) {
-	header, err := r.reader.Read()
+	return readCSVHeader(r.reader)
+}
+
+func readCSVHeader(reader *csv.Reader) ([]string, map[string]int, error) {
+	header, err := reader.Read()
 	if err != nil {
 		return nil, nil, fmt.Errorf("read CSV header: %w", err)
 	}
