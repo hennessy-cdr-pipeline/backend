@@ -3,6 +3,7 @@ package mediation_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -139,7 +140,7 @@ func TestRunDeduplicationPostgres(t *testing.T) {
 		if err := os.Remove(b); err != nil {
 			t.Fatal(err)
 		}
-		if err := w.ProcessRun(ctx, id, manifest, counts, db); !os.IsNotExist(err) {
+		if err := w.ProcessRun(ctx, id, manifest, counts, db); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("expected interruption on missing b.csv, got %v", err)
 		}
 		if err := os.Remove(filepath.Join(dir, "a.csv")); err != nil {
